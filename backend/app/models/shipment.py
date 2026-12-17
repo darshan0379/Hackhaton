@@ -7,14 +7,29 @@ from app.models.user import utc_now
 
 VALID_STATUSES = (
     "Created",
+    "Driver Assigned",
+    "Awaiting Driver Acceptance",
+    "Driver Accepted",
+    "Driver Reached Pickup Location",
+    "Package Picked Up",
     "Picked Up",
+    "Delivery Started",
     "In Transit",
-    "Delayed",
     "Out for Delivery",
     "Delivered",
+    "Rejected",
+    "Delayed",
+    "Cancelled",
 )
 
-IN_TRANSIT_STATUSES = ("Picked Up", "In Transit", "Out for Delivery")
+IN_TRANSIT_STATUSES = (
+    "Driver Reached Pickup Location",
+    "Package Picked Up",
+    "Picked Up",
+    "Delivery Started",
+    "In Transit",
+    "Out for Delivery",
+)
 
 DEFAULT_ORIGIN_LAT = 41.408969
 DEFAULT_ORIGIN_LNG = -75.662412
@@ -34,6 +49,7 @@ class Shipment(db.Model):
     tracking_id = db.Column(db.String(32), unique=True, nullable=False, index=True)
     access_code = db.Column(db.String(16), nullable=False, default="1000")
     customer_name = db.Column(db.String(150), nullable=False)
+    customer_phone = db.Column(db.String(40), nullable=True)
     origin = db.Column(db.String(150), nullable=False, default="Scranton, PA Warehouse")
     origin_lat = db.Column(db.Float, nullable=False, default=DEFAULT_ORIGIN_LAT)
     origin_lng = db.Column(db.Float, nullable=False, default=DEFAULT_ORIGIN_LNG)
@@ -60,6 +76,10 @@ class Shipment(db.Model):
         nullable=True,
         index=True,
     )
+    assignment_status = db.Column(db.String(40), nullable=False, default="Unassigned", index=True)
+    accepted_at = db.Column(db.DateTime, nullable=True)
+    rejected_at = db.Column(db.DateTime, nullable=True)
+    rejection_reason = db.Column(db.String(500), nullable=True)
     current_status = db.Column(
         db.Enum(*VALID_STATUSES, name="shipment_status_enum"),
         nullable=False,
@@ -108,6 +128,13 @@ class Shipment(db.Model):
         cascade="all, delete-orphan",
         lazy="select",
     )
+    assignments = db.relationship(
+        "DriverAssignment",
+        back_populates="shipment",
+        order_by="DriverAssignment.assigned_at.desc(), DriverAssignment.id.desc()",
+        cascade="all, delete-orphan",
+        lazy="select",
+    )
 
     def gps_freshness(self, stale_seconds: int | None = None) -> dict:
         """Evaluate whether the latest GPS coordinate is live, stale, or missing."""
@@ -143,6 +170,7 @@ class Shipment(db.Model):
             "id": self.id,
             "tracking_id": self.tracking_id,
             "customer_name": self.customer_name,
+            "customer_phone": self.customer_phone or "",
             "origin": self.origin,
             "origin_lat": self.origin_lat,
             "origin_lng": self.origin_lng,
@@ -155,6 +183,10 @@ class Shipment(db.Model):
             "shipment_type": self.shipment_type,
             "inventory_synced": self.inventory_synced,
             "driver_id": self.driver_id,
+            "assignment_status": self.assignment_status,
+            "accepted_at": f"{self.accepted_at.isoformat()}Z" if self.accepted_at else None,
+            "rejected_at": f"{self.rejected_at.isoformat()}Z" if self.rejected_at else None,
+            "rejection_reason": self.rejection_reason or "",
             "driver": (
                 {
                     "id": self.driver.id,

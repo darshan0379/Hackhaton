@@ -1,7 +1,9 @@
 """Database models package."""
 
 from app.models.demand_history import DemandHistory
-from app.models.driver import Driver
+from app.models.driver import DRIVER_AVAILABILITY, Driver
+from app.models.driver_assignment import ASSIGNMENT_STATUSES, DriverAssignment
+from app.models.driver_location import DriverLocation
 from app.models.inventory import Inventory
 from app.models.inventory_transaction import TRANSACTION_TYPES, InventoryTransaction
 from app.models.product import Product
@@ -27,6 +29,8 @@ from app.models.user import User
 __all__ = [
     "User",
     "Driver",
+    "DriverAssignment",
+    "DriverLocation",
     "Supplier",
     "Product",
     "Inventory",
@@ -36,6 +40,8 @@ __all__ = [
     "Shipment",
     "ShipmentLocation",
     "ShipmentUpdate",
+    "DRIVER_AVAILABILITY",
+    "ASSIGNMENT_STATUSES",
     "VALID_STATUSES",
     "IN_TRANSIT_STATUSES",
     "TRANSACTION_TYPES",

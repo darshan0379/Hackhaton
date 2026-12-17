@@ -72,6 +72,7 @@ def validate_shipment_create(payload: dict | None) -> dict:
 
     errors: dict[str, str] = {}
     customer_name = _clean_text(payload.get("customer_name"), "customer_name", 150, True, errors)
+    customer_phone = _clean_text(payload.get("customer_phone", ""), "customer_phone", 40, False, errors)
     destination = _clean_text(payload.get("destination"), "destination", 150, True, errors)
     product_name = _clean_text(payload.get("product_name"), "product_name", 150, True, errors)
     origin = _clean_text(
@@ -135,6 +136,7 @@ def validate_shipment_create(payload: dict | None) -> dict:
 
     return {
         "customer_name": customer_name,
+        "customer_phone": customer_phone,
         "origin": origin or "Scranton, PA Warehouse",
         "origin_lat": origin_lat,
         "origin_lng": origin_lng,

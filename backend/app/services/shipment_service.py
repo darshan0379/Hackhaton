@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.extensions import db, socketio
 from app.models.driver import Driver
+from app.models.driver_assignment import DriverAssignment
 from app.models.product import Product
 from app.models.shipment import (
     DEFAULT_DEST_LAT,
@@ -144,6 +145,7 @@ def create_shipment(payload: dict | None, user_id: int | None = None) -> dict:
     access_code = data["access_code"] or str(secrets.randbelow(9000) + 1000)
 
     try:
+        driver = None
         if data["driver_id"] is not None:
             driver = db.session.get(Driver, data["driver_id"])
             if not driver:
@@ -172,11 +174,15 @@ def create_shipment(payload: dict | None, user_id: int | None = None) -> dict:
             else:
                 dest_lat, dest_lng = DEFAULT_DEST_LAT, DEFAULT_DEST_LNG
 
+        initial_status = "Awaiting Driver Acceptance" if driver else "Created"
+        initial_assignment_status = "Awaiting Driver Acceptance" if driver else "Unassigned"
+
         tracking_id = generate_unique_tracking_id()
         shipment = Shipment(
             tracking_id=tracking_id,
             access_code=access_code,
             customer_name=data["customer_name"],
+            customer_phone=data["customer_phone"] or None,
             origin=data["origin"],
             origin_lat=origin_lat,
             origin_lng=origin_lng,
@@ -188,7 +194,8 @@ def create_shipment(payload: dict | None, user_id: int | None = None) -> dict:
             product_id=data["product_id"],
             shipment_type=data["shipment_type"],
             driver_id=data["driver_id"],
-            current_status="Created",
+            assignment_status=initial_assignment_status,
+            current_status=initial_status,
             current_location=data["current_location"],
             created_by=user_id,
             created_at=now,
@@ -197,15 +204,48 @@ def create_shipment(payload: dict | None, user_id: int | None = None) -> dict:
         db.session.add(shipment)
         db.session.flush()
 
-        initial_update = ShipmentUpdate(
-            shipment_id=shipment.id,
-            status="Created",
-            location=data["current_location"],
-            notes=data["notes"],
-            updated_by=user_id,
-            updated_at=now,
+        db.session.add(
+            ShipmentUpdate(
+                shipment_id=shipment.id,
+                status="Created",
+                location=data["current_location"],
+                notes=data["notes"],
+                updated_by=user_id,
+                updated_at=now,
+            )
         )
-        db.session.add(initial_update)
+
+        assignment = None
+        if driver:
+            assignment = DriverAssignment(
+                shipment_id=shipment.id,
+                driver_id=driver.id,
+                assigned_by=user_id,
+                status="Awaiting Driver Acceptance",
+                assigned_at=now,
+                is_active=True,
+            )
+            db.session.add(assignment)
+            db.session.add(
+                ShipmentUpdate(
+                    shipment_id=shipment.id,
+                    status="Driver Assigned",
+                    location=data["current_location"],
+                    notes=f"Assigned to driver {driver.full_name} ({driver.vehicle_number}).",
+                    updated_by=user_id,
+                    updated_at=now,
+                )
+            )
+            db.session.add(
+                ShipmentUpdate(
+                    shipment_id=shipment.id,
+                    status="Awaiting Driver Acceptance",
+                    location=data["current_location"],
+                    notes=f"Waiting for {driver.full_name} to accept delivery.",
+                    updated_by=user_id,
+                    updated_at=now,
+                )
+            )
 
         inv_sync = None
         if shipment.product_id is not None and shipment.shipment_type == "outgoing":
@@ -228,6 +268,13 @@ def create_shipment(payload: dict | None, user_id: int | None = None) -> dict:
 
     result = shipment.to_dict(include_history=True, include_access_code=True)
     _broadcast_event("shipment_created", shipment.to_dict(include_history=True), tracking_id=shipment.tracking_id)
+    if assignment and driver:
+        assign_payload = {"shipment": shipment.to_dict(include_history=True), "assignment": assignment.to_dict()}
+        try:
+            socketio.emit("shipment_assigned", assign_payload, to="admins")
+            socketio.emit("driver_assignment_received", assign_payload, to=f"driver:{driver.id}")
+        except Exception:
+            logger.exception("Failed emitting assignment events on shipment creation.")
     if inv_sync is not None:
         from app.services.inventory_service import emit_low_stock_if_needed
 
@@ -240,7 +287,12 @@ def create_shipment(payload: dict | None, user_id: int | None = None) -> dict:
     return result
 
 
-def update_shipment_status(tracking_id: str, payload: dict | None, user_id: int | None = None) -> dict:
+def update_shipment_status(
+    tracking_id: str,
+    payload: dict | None,
+    user_id: int | None = None,
+    enforce_driver_transitions: bool = False,
+) -> dict:
     """Append a new status/location update to shipment history and broadcast changes."""
     normalized_id = validate_tracking_id(tracking_id)
     data = validate_shipment_update(payload)
@@ -250,6 +302,11 @@ def update_shipment_status(tracking_id: str, payload: dict | None, user_id: int 
         shipment = Shipment.query.filter_by(tracking_id=normalized_id).first()
         if not shipment:
             raise NotFoundError(f"No shipment found with tracking ID '{normalized_id}'.")
+
+        if enforce_driver_transitions:
+            from app.services.assignment_service import validate_driver_status_transition
+
+            validate_driver_status_transition(shipment.current_status, data["status"])
 
         update_entry = ShipmentUpdate(
             shipment_id=shipment.id,
@@ -267,7 +324,10 @@ def update_shipment_status(tracking_id: str, payload: dict | None, user_id: int 
         inv_sync = None
         if shipment.product_id is not None and not shipment.inventory_synced:
             if shipment.shipment_type == "outgoing" and data["status"] in (
+                "Driver Reached Pickup Location",
+                "Package Picked Up",
                 "Picked Up",
+                "Delivery Started",
                 "In Transit",
                 "Out for Delivery",
                 "Delivered",
@@ -280,13 +340,24 @@ def update_shipment_status(tracking_id: str, payload: dict | None, user_id: int 
 
                 inv_sync = sync_delivered_shipment_to_inventory(shipment, user_id=user_id)
 
-        # Stop live GPS tracking automatically when delivery completes
-        if data["status"] == "Delivered":
+        # Stop live GPS tracking automatically when delivery completes or is cancelled
+        if data["status"] in ("Delivered", "Cancelled"):
             shipment.tracking_active = False
-            shipment.remaining_distance_m = 0.0
-            shipment.eta_seconds = 0
-            shipment.eta_timestamp = now
-            shipment.eta_status = "arrived"
+            if data["status"] == "Delivered":
+                shipment.remaining_distance_m = 0.0
+                shipment.eta_seconds = 0
+                shipment.eta_timestamp = now
+                shipment.eta_status = "arrived"
+                shipment.assignment_status = "Completed"
+            else:
+                shipment.assignment_status = "Cancelled"
+
+            active_assign = DriverAssignment.query.filter_by(shipment_id=shipment.id, is_active=True).first()
+            if active_assign:
+                active_assign.status = "Completed" if data["status"] == "Delivered" else "Cancelled"
+                active_assign.is_active = False
+            if shipment.driver:
+                shipment.driver.availability_status = "available"
 
         db.session.add(update_entry)
         db.session.commit()
@@ -305,6 +376,14 @@ def update_shipment_status(tracking_id: str, payload: dict | None, user_id: int 
         "latest_update": update_entry.to_dict(),
     }
     _broadcast_event("shipment_updated", event_payload, tracking_id=shipment.tracking_id)
+    try:
+        socketio.emit("delivery_status_updated", event_payload, to="admins")
+        socketio.emit("delivery_status_updated", event_payload, to=f"shipment:{shipment.tracking_id}")
+        if data["status"] == "Delivered":
+            socketio.emit("shipment_delivered", event_payload, to="admins")
+            socketio.emit("shipment_delivered", event_payload, to=f"shipment:{shipment.tracking_id}")
+    except Exception:
+        logger.exception("Failed emitting delivery lifecycle events.")
     if inv_sync is not None:
         from app.services.inventory_service import emit_low_stock_if_needed
 
