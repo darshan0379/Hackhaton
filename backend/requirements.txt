@@ -1,1 +1,11 @@
-# Add backend Python dependencies here
+Flask==3.0.3
+Flask-SQLAlchemy==3.1.1
+Flask-SocketIO==5.3.6
+Flask-Cors==6.0.5
+PyMySQL==1.2.4
+python-dotenv==1.2.4
+cryptography==50.0.2
+Werkzeug==3.0.0
+itsdangerous==2.2.0
+simple-websocket==1.1.0
+pytest==9.2.0

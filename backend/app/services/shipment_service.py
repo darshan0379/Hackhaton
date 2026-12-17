@@ -1,0 +1,211 @@
+"""Core shipment business logic, database transactions, and real-time broadcasts."""
+
+import logging
+
+from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+
+from app.extensions import db, socketio
+from app.models.shipment import IN_TRANSIT_STATUSES, VALID_STATUSES, Shipment
+from app.models.shipment_update import ShipmentUpdate
+from app.models.user import utc_now
+from app.services.tracking_service import generate_unique_tracking_id
+from app.utils.validators import (
+    validate_shipment_create,
+    validate_shipment_update,
+    validate_tracking_id,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class NotFoundError(Exception):
+    """Raised when a requested shipment cannot be found."""
+
+
+class DatabaseError(Exception):
+    """Raised when a database connection or transaction error occurs."""
+
+
+def compute_dashboard_stats() -> dict:
+    """Compute aggregate shipment metrics directly from the database."""
+    try:
+        rows = (
+            db.session.query(Shipment.current_status, func.count(Shipment.id))
+            .group_by(Shipment.current_status)
+            .all()
+        )
+    except SQLAlchemyError as exc:
+        logger.exception("Failed to query dashboard statistics.")
+        raise DatabaseError("Unable to fetch shipment statistics from database.") from exc
+
+    by_status = {status: 0 for status in VALID_STATUSES}
+    for status, count in rows:
+        by_status[status] = int(count)
+
+    total = sum(by_status.values())
+    delivered = by_status["Delivered"]
+    in_transit = sum(by_status[s] for s in IN_TRANSIT_STATUSES)
+    delayed = by_status["Delayed"]
+
+    return {
+        "total": total,
+        "delivered": delivered,
+        "in_transit": in_transit,
+        "delayed": delayed,
+        "created": by_status["Created"],
+        "by_status": by_status,
+    }
+
+
+def list_shipments(search: str | None = None, status: str | None = None, limit: int = 50) -> list[dict]:
+    """List shipments with optional search query and status filter."""
+    try:
+        query = Shipment.query
+        if status and status in VALID_STATUSES:
+            query = query.filter(Shipment.current_status == status)
+
+        if search and search.strip():
+            term = f"%{search.strip()}%"
+            query = query.filter(
+                or_(
+                    Shipment.tracking_id.ilike(term),
+                    Shipment.customer_name.ilike(term),
+                    Shipment.destination.ilike(term),
+                    Shipment.product_name.ilike(term),
+                )
+            )
+
+        safe_limit = max(1, min(int(limit), 200))
+        shipments = (
+            query.order_by(Shipment.updated_at.desc(), Shipment.id.desc())
+            .limit(safe_limit)
+            .all()
+        )
+        return [shipment.to_dict(include_history=False) for shipment in shipments]
+    except SQLAlchemyError as exc:
+        logger.exception("Failed to list shipments.")
+        raise DatabaseError("Unable to retrieve shipments from database.") from exc
+
+
+def get_shipment_by_tracking_id(tracking_id: str, include_history: bool = True) -> dict:
+    """Fetch a single shipment and its chronological status timeline."""
+    normalized_id = validate_tracking_id(tracking_id)
+    try:
+        shipment = Shipment.query.filter_by(tracking_id=normalized_id).first()
+    except SQLAlchemyError as exc:
+        logger.exception("Database error while looking up tracking_id=%s", normalized_id)
+        raise DatabaseError("Unable to query shipment from database.") from exc
+
+    if not shipment:
+        raise NotFoundError(f"No shipment found with tracking ID '{normalized_id}'.")
+
+    return shipment.to_dict(include_history=include_history)
+
+
+def _broadcast_event(event_name: str, payload: dict, tracking_id: str | None = None) -> None:
+    """Emit Socket.IO events safely without breaking HTTP requests if socket fails."""
+    try:
+        socketio.emit(event_name, payload)
+        if tracking_id and event_name == "shipment_updated":
+            socketio.emit("tracking_alert", payload, to=f"shipment:{tracking_id}")
+        stats = compute_dashboard_stats()
+        socketio.emit("stats_updated", stats)
+    except Exception:
+        logger.exception("Failed to broadcast SocketIO event=%s", event_name)
+
+
+def create_shipment(payload: dict | None, user_id: int | None = None) -> dict:
+    """Create a new shipment, record its initial 'Created' history entry, and broadcast."""
+    data = validate_shipment_create(payload)
+    now = utc_now()
+
+    try:
+        tracking_id = generate_unique_tracking_id()
+        shipment = Shipment(
+            tracking_id=tracking_id,
+            customer_name=data["customer_name"],
+            origin=data["origin"],
+            destination=data["destination"],
+            product_name=data["product_name"],
+            quantity=data["quantity"],
+            current_status="Created",
+            current_location=data["current_location"],
+            created_by=user_id,
+            created_at=now,
+            updated_at=now,
+        )
+        db.session.add(shipment)
+        db.session.flush()
+
+        initial_update = ShipmentUpdate(
+            shipment_id=shipment.id,
+            status="Created",
+            location=data["current_location"],
+            notes=data["notes"],
+            updated_by=user_id,
+            updated_at=now,
+        )
+        db.session.add(initial_update)
+        db.session.commit()
+    except IntegrityError as exc:
+        db.session.rollback()
+        logger.exception("Integrity error while creating shipment.")
+        raise DatabaseError("Duplicate or invalid shipment constraint encountered.") from exc
+    except SQLAlchemyError as exc:
+        db.session.rollback()
+        logger.exception("Database error while creating shipment.")
+        raise DatabaseError("Unable to save shipment to database.") from exc
+
+    result = shipment.to_dict(include_history=True)
+    _broadcast_event("shipment_created", result, tracking_id=shipment.tracking_id)
+    logger.info("Created shipment %s for %s", shipment.tracking_id, shipment.customer_name)
+    return result
+
+
+def update_shipment_status(tracking_id: str, payload: dict | None, user_id: int | None = None) -> dict:
+    """Append a new status/location update to shipment history and broadcast changes."""
+    normalized_id = validate_tracking_id(tracking_id)
+    data = validate_shipment_update(payload)
+    now = utc_now()
+
+    try:
+        shipment = Shipment.query.filter_by(tracking_id=normalized_id).first()
+        if not shipment:
+            raise NotFoundError(f"No shipment found with tracking ID '{normalized_id}'.")
+
+        update_entry = ShipmentUpdate(
+            shipment_id=shipment.id,
+            status=data["status"],
+            location=data["location"],
+            notes=data["notes"],
+            updated_by=user_id,
+            updated_at=now,
+        )
+        shipment.current_status = data["status"]
+        shipment.current_location = data["location"]
+        shipment.updated_at = now
+
+        db.session.add(update_entry)
+        db.session.commit()
+        db.session.refresh(shipment)
+    except NotFoundError:
+        raise
+    except SQLAlchemyError as exc:
+        db.session.rollback()
+        logger.exception("Database error while updating shipment %s", normalized_id)
+        raise DatabaseError("Unable to update shipment in database.") from exc
+
+    result = shipment.to_dict(include_history=True)
+    event_payload = {
+        "shipment": result,
+        "latest_update": update_entry.to_dict(),
+    }
+    _broadcast_event("shipment_updated", event_payload, tracking_id=shipment.tracking_id)
+    logger.info(
+        "Updated shipment %s -> %s at %s",
+        shipment.tracking_id,
+        shipment.current_status,
+        shipment.current_location,
+    )
+    return result

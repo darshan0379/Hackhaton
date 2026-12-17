@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Track Shipment – Dunder Mifflin Logistics</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="navbar-inner">
+      <a href="/" class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+            <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
+            <line x1="12" y1="22.08" x2="12" y2="12"/>
+          </svg>
+        </div>
+        <div>
+          <span class="brand-title">Dunder Mifflin Logistics</span>
+          <span class="brand-subtitle">Customer Shipment Tracking</span>
+        </div>
+      </a>
+
+      <button class="menu-toggle" id="menuToggle" aria-label="Toggle navigation">Menu</button>
+
+      <nav class="nav-links" id="navLinks">
+        <a href="/" class="nav-link">Dashboard</a>
+        <a href="/track.html" class="nav-link active">Track Shipment</a>
+        <a href="/admin.html" class="nav-link">Admin Portal</a>
+        <span class="live-pill" id="liveStatusPill">
+          <span class="live-dot"></span>
+          <span id="liveStatusText">Connecting...</span>
+        </span>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <div class="card-header">
+        <h1 class="card-title">Track Your Paper Shipment</h1>
+      </div>
+      <div class="card-body">
+        <form id="trackSearchForm" style="display: flex; flex-wrap: wrap; gap: 0.65rem;">
+          <input
+            type="text"
+            id="trackingIdInput"
+            class="form-control"
+            style="flex: 1 1 260px;"
+            placeholder="Enter Tracking ID (e.g., DM-2026-100001)"
+            required
+          />
+          <button type="submit" class="btn btn-primary">Track Package</button>
+        </form>
+
+        <div class="sample-chips">
+          <span>Try sample shipments:</span>
+          <button type="button" class="chip-btn" data-sample="DM-2026-100001">DM-2026-100001</button>
+          <button type="button" class="chip-btn" data-sample="DM-2026-100003">DM-2026-100003</button>
+          <button type="button" class="chip-btn" data-sample="DM-2026-100004">DM-2026-100004</button>
+        </div>
+      </div>
+    </section>
+
+    <div id="trackError" class="alert-banner alert-error hidden"></div>
+    <div id="delayedAlert" class="alert-banner alert-warning hidden">
+      <strong>Delay Notice:</strong> This shipment is currently delayed. Check the timeline below for the latest location and carrier notes.
+    </div>
+
+    <section id="shipmentResult" class="hidden">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <span style="font-size: 0.8rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Tracking ID</span>
+            <h2 id="detailTrackingId" class="card-title" style="font-family: monospace; font-size: 1.3rem;">—</h2>
+          </div>
+          <div style="text-align: right;">
+            <span id="detailStatusBadge" class="badge">—</span>
+            <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.25rem;">
+              Last updated: <span id="detailUpdatedAt">—</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card-body">
+          <div id="progressStepper" class="stepper" aria-label="Shipment Progress"></div>
+
+          <div class="details-grid">
+            <div class="detail-item">
+              <div class="detail-label">Customer</div>
+              <div class="detail-value" id="detailCustomer">—</div>
+            </div>
+            <div class="detail-item">
+              <div class="detail-label">Product &amp; Quantity</div>
+              <div class="detail-value" id="detailProduct">—</div>
+            </div>
+            <div class="detail-item">
+              <div class="detail-label">Current Location</div>
+              <div class="detail-value" id="detailLocation">—</div>
+            </div>
+            <div class="detail-item">
+              <div class="detail-label">Origin</div>
+              <div class="detail-value" id="detailOrigin">—</div>
+            </div>
+            <div class="detail-item">
+              <div class="detail-label">Destination</div>
+              <div class="detail-value" id="detailDestination">—</div>
+            </div>
+            <div class="detail-item">
+              <div class="detail-label">Created At</div>
+              <div class="detail-value" id="detailCreatedAt">—</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Shipment Status Timeline</h3>
+          <span style="font-size: 0.82rem; color: var(--text-muted);">Live updates appear automatically</span>
+        </div>
+        <div class="card-body">
+          <div id="statusTimeline" class="timeline"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js" crossorigin="anonymous"></script>
+  <script type="module" src="/js/track.js"></script>
+</body>
+</html>

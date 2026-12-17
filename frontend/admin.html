@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Portal – Dunder Mifflin Logistics</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="navbar-inner">
+      <a href="/" class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+            <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
+            <line x1="12" y1="22.08" x2="12" y2="12"/>
+          </svg>
+        </div>
+        <div>
+          <span class="brand-title">Dunder Mifflin Logistics</span>
+          <span class="brand-subtitle">Administrator Operations Console</span>
+        </div>
+      </a>
+
+      <button class="menu-toggle" id="menuToggle" aria-label="Toggle navigation">Menu</button>
+
+      <nav class="nav-links" id="navLinks">
+        <a href="/" class="nav-link">Dashboard</a>
+        <a href="/track.html" class="nav-link">Track Shipment</a>
+        <a href="/admin.html" class="nav-link active">Admin Portal</a>
+        <span class="live-pill" id="liveStatusPill">
+          <span class="live-dot"></span>
+          <span id="liveStatusText">Connecting...</span>
+        </span>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Login View -->
+    <section id="loginSection" class="card" style="max-width: 460px; margin: 2rem auto;">
+      <div class="card-header">
+        <h1 class="card-title">Admin Sign In</h1>
+      </div>
+      <div class="card-body">
+        <div id="loginError" class="alert-banner alert-error hidden"></div>
+        <form id="loginForm" class="form-grid" style="grid-template-columns: 1fr;">
+          <div class="form-group">
+            <label for="loginUsername">Username</label>
+            <input type="text" id="loginUsername" class="form-control" placeholder="e.g., michael.scott" required />
+          </div>
+          <div class="form-group">
+            <label for="loginPassword">Password</label>
+            <input type="password" id="loginPassword" class="form-control" placeholder="Enter password" required />
+          </div>
+          <button type="submit" class="btn btn-primary">Sign In</button>
+        </form>
+        <p style="margin: 1rem 0 0; font-size: 0.82rem; color: var(--text-muted);">
+          Authorized Scranton warehouse and dispatch personnel only. Configure seeded credentials in your <code>.env</code> file.
+        </p>
+      </div>
+    </section>
+
+    <!-- Authenticated Admin Console -->
+    <section id="adminConsole" class="hidden">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h1 class="card-title">Dispatch &amp; Shipment Management</h1>
+            <span style="font-size: 0.84rem; color: var(--text-muted);">
+              Signed in as <strong id="adminUsernameLabel">—</strong>
+            </span>
+          </div>
+          <button type="button" id="logoutBtn" class="btn btn-outline btn-sm">Sign Out</button>
+        </div>
+      </div>
+
+      <!-- Create Shipment Card -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Create New Shipment</h2>
+          <span style="font-size: 0.82rem; color: var(--text-muted);">Tracking ID is auto-generated</span>
+        </div>
+        <div class="card-body">
+          <div id="createAlert" class="alert-banner hidden"></div>
+          <form id="createShipmentForm" class="form-grid">
+            <div class="form-group">
+              <label for="customerName">Customer Name *</label>
+              <input type="text" id="customerName" class="form-control" placeholder="e.g., Vance Refrigeration" required />
+            </div>
+            <div class="form-group">
+              <label for="destination">Destination *</label>
+              <input type="text" id="destination" class="form-control" placeholder="e.g., Scranton Business Park, Suite 210" required />
+            </div>
+            <div class="form-group">
+              <label for="productName">Product Details *</label>
+              <input type="text" id="productName" class="form-control" list="paperProducts" placeholder="e.g., 20lb Copy Paper (Cases)" required />
+              <datalist id="paperProducts">
+                <option value="20lb Copy Paper (Cases)"></option>
+                <option value="Recycled Printer Paper (Reams)"></option>
+                <option value="Premium Cardstock 110lb (Boxes)"></option>
+                <option value="Glossy Brochure Paper (Pallets)"></option>
+                <option value="Legal Pads &amp; Envelopes (Cartons)"></option>
+              </datalist>
+            </div>
+            <div class="form-group">
+              <label for="quantity">Quantity *</label>
+              <input type="number" id="quantity" class="form-control" min="1" max="1000000" value="10" required />
+            </div>
+            <div class="form-group">
+              <label for="origin">Origin Warehouse</label>
+              <input type="text" id="origin" class="form-control" value="Scranton, PA Warehouse" required />
+            </div>
+            <div class="form-group">
+              <label for="initialLocation">Initial Location</label>
+              <input type="text" id="initialLocation" class="form-control" value="Scranton, PA Warehouse" required />
+            </div>
+            <div class="form-group full">
+              <label for="initialNotes">Dispatch Notes (Optional)</label>
+              <input type="text" id="initialNotes" class="form-control" placeholder="e.g., Packed on pallet #12, ready for carrier pickup" />
+            </div>
+            <div class="form-group full" style="align-items: flex-start;">
+              <button type="submit" class="btn btn-primary">Create Shipment &amp; Generate Tracking ID</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- Manage All Shipments Card -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">All Shipments</h2>
+          <div class="toolbar">
+            <input
+              type="search"
+              id="adminSearchInput"
+              class="search-input"
+              placeholder="Filter by ID, customer, destination..."
+            />
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Tracking ID</th>
+                <th>Customer</th>
+                <th>Product &amp; Qty</th>
+                <th>Destination</th>
+                <th>Current Location</th>
+                <th>Status</th>
+                <th>Last Updated</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="adminShipmentsBody">
+              <tr>
+                <td colspan="8" class="empty-state">Loading shipments...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Update Status Modal -->
+  <div id="updateModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="updateModalTitle">
+    <div class="modal-card">
+      <div class="card-header">
+        <h3 id="updateModalTitle" class="card-title">Update Shipment Status</h3>
+        <button type="button" class="btn btn-outline btn-sm" id="closeUpdateModal">Close</button>
+      </div>
+      <div class="card-body">
+        <div id="updateError" class="alert-banner alert-error hidden"></div>
+        <form id="updateStatusForm" class="form-grid" style="grid-template-columns: 1fr;">
+          <input type="hidden" id="updateTrackingId" />
+          <div class="form-group">
+            <label for="updateStatusSelect">New Status *</label>
+            <select id="updateStatusSelect" class="form-control" required>
+              <option value="Created">Created</option>
+              <option value="Picked Up">Picked Up</option>
+              <option value="In Transit">In Transit</option>
+              <option value="Out for Delivery">Out for Delivery</option>
+              <option value="Delivered">Delivered</option>
+              <option value="Delayed">Delayed</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="updateLocationInput">Current Location *</label>
+            <input type="text" id="updateLocationInput" class="form-control" placeholder="e.g., Allentown Hub, PA" required />
+          </div>
+          <div class="form-group">
+            <label for="updateNotesInput">Update Notes (Optional)</label>
+            <textarea id="updateNotesInput" class="form-control" rows="3" placeholder="e.g., Departed regional sorting center"></textarea>
+          </div>
+          <button type="submit" class="btn btn-primary">Save Status Update</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- History Modal -->
+  <div id="historyModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="historyModalTitle">
+    <div class="modal-card">
+      <div class="card-header">
+        <h3 id="historyModalTitle" class="card-title">Shipment History</h3>
+        <button type="button" class="btn btn-outline btn-sm" id="closeHistoryModal">Close</button>
+      </div>
+      <div class="card-body">
+        <div id="historyModalBody" class="timeline"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js" crossorigin="anonymous"></script>
+  <script type="module" src="/js/admin.js"></script>
+</body>
+</html>
