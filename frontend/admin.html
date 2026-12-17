@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Admin Portal – Dunder Mifflin Logistics</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="anonymous" />
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
@@ -28,6 +29,8 @@
       <nav class="nav-links" id="navLinks">
         <a href="/" class="nav-link">Dashboard</a>
         <a href="/track.html" class="nav-link">Track Shipment</a>
+        <a href="/driver.html" class="nav-link">Driver GPS</a>
+        <a href="/inventory.html" class="nav-link">Inventory &amp; AI</a>
         <a href="/admin.html" class="nav-link active">Admin Portal</a>
         <span class="live-pill" id="liveStatusPill">
           <span class="live-dot"></span>
@@ -64,6 +67,7 @@
 
     <!-- Authenticated Admin Console -->
     <section id="adminConsole" class="hidden">
+      <div id="lowStockBanner" class="hidden"></div>
       <div class="card">
         <div class="card-header">
           <div>
@@ -90,31 +94,79 @@
               <input type="text" id="customerName" class="form-control" placeholder="e.g., Vance Refrigeration" required />
             </div>
             <div class="form-group">
+              <label for="customerPhone">Customer Phone (For Driver)</label>
+              <input type="text" id="customerPhone" class="form-control" placeholder="e.g., +91 98765 43210" />
+            </div>
+            <div class="form-group">
               <label for="destination">Destination *</label>
               <input type="text" id="destination" class="form-control" placeholder="e.g., Scranton Business Park, Suite 210" required />
             </div>
             <div class="form-group">
               <label for="productName">Product Details *</label>
-              <input type="text" id="productName" class="form-control" list="paperProducts" placeholder="e.g., 20lb Copy Paper (Cases)" required />
-              <datalist id="paperProducts">
-                <option value="20lb Copy Paper (Cases)"></option>
-                <option value="Recycled Printer Paper (Reams)"></option>
-                <option value="Premium Cardstock 110lb (Boxes)"></option>
-                <option value="Glossy Brochure Paper (Pallets)"></option>
-                <option value="Legal Pads &amp; Envelopes (Cartons)"></option>
-              </datalist>
+              <input type="text" id="productName" class="form-control" list="paperProducts" autocomplete="off" placeholder="Select from inventory or type product name" required />
+              <datalist id="paperProducts"></datalist>
             </div>
             <div class="form-group">
               <label for="quantity">Quantity *</label>
               <input type="number" id="quantity" class="form-control" min="1" max="1000000" value="10" required />
             </div>
             <div class="form-group">
-              <label for="origin">Origin Warehouse</label>
-              <input type="text" id="origin" class="form-control" value="Scranton, PA Warehouse" required />
+              <label for="origin">Origin City / Warehouse *</label>
+              <input type="text" id="origin" class="form-control" placeholder="e.g., Delhi" required />
             </div>
             <div class="form-group">
               <label for="initialLocation">Initial Location</label>
-              <input type="text" id="initialLocation" class="form-control" value="Scranton, PA Warehouse" required />
+              <input type="text" id="initialLocation" class="form-control" placeholder="e.g., Delhi Dispatch Hub" />
+            </div>
+            <div class="form-group">
+              <label for="driverSelect">Assign Driver (For Live GPS)</label>
+              <select id="driverSelect" class="form-control">
+                <option value="">Unassigned</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="shipmentTypeSelect">Shipment Direction</label>
+              <select id="shipmentTypeSelect" class="form-control">
+                <option value="outgoing" selected>Outgoing (Customer Delivery)</option>
+                <option value="incoming">Incoming (Restock Warehouse on Delivery)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="linkedProductSelect">Linked Inventory Product (Optional)</label>
+              <select id="linkedProductSelect" class="form-control">
+                <option value="">None (Non-inventory shipment)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="routePresetSelect">Coordinates Mode</label>
+              <select id="routePresetSelect" class="form-control">
+                <option value="auto" selected>Auto-detect from Origin &amp; Destination text</option>
+                <option value="28.613939,77.209021|15.317277,75.713890">Delhi &rarr; Karnataka</option>
+                <option value="28.613939,77.209021|12.971599,77.594563">Delhi &rarr; Bengaluru, Karnataka</option>
+                <option value="19.075984,72.877656|12.971599,77.594563">Mumbai &rarr; Bengaluru</option>
+                <option value="41.408969,-75.662412|40.712776,-74.005974">Scranton, PA &rarr; New York, NY</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="originLat">Origin Lat / Lng (Auto-resolved)</label>
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem;">
+                <input type="number" step="0.000001" id="originLat" class="form-control" placeholder="Auto Lat" />
+                <input type="number" step="0.000001" id="originLng" class="form-control" placeholder="Auto Lng" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="destLat">Destination Lat / Lng (Auto-resolved)</label>
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem;">
+                <input type="number" step="0.000001" id="destLat" class="form-control" placeholder="Auto Lat" />
+                <input type="number" step="0.000001" id="destLng" class="form-control" placeholder="Auto Lng" />
+              </div>
+            </div>
+            <div class="form-group full">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem;">
+                <label style="margin: 0;">Route Map Preview</label>
+                <button type="button" id="previewRouteBtn" class="btn btn-outline btn-sm">Locate &amp; Preview Route</button>
+              </div>
+              <div id="adminPreviewMap" class="map-container" style="height: 240px;"></div>
             </div>
             <div class="form-group full">
               <label for="initialNotes">Dispatch Notes (Optional)</label>
@@ -127,10 +179,34 @@
         </div>
       </div>
 
+      <!-- Live Fleet Map (All Active Drivers & Deliveries) -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Live Driver Fleet Map</h2>
+            <span style="font-size: 0.82rem; color: var(--text-muted);">
+              Real-time multi-driver GPS positions, routes, remaining distance, and ETAs
+            </span>
+          </div>
+          <button type="button" id="refreshFleetBtn" class="btn btn-outline btn-sm">Refresh Fleet</button>
+        </div>
+        <div class="card-body">
+          <div class="fleet-layout">
+            <div id="adminFleetMap" class="map-container" style="height: 420px;"></div>
+            <div>
+              <h3 style="margin: 0 0 0.6rem; font-size: 0.92rem; color: var(--text-secondary);">Active Deliveries &amp; Drivers</h3>
+              <div id="activeFleetList" class="fleet-list">
+                <div class="empty-state">Loading active fleet...</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- Manage All Shipments Card -->
       <div class="card">
         <div class="card-header">
-          <h2 class="card-title">All Shipments</h2>
+          <h2 class="card-title">All Shipments &amp; Driver Assignments</h2>
           <div class="toolbar">
             <input
               type="search"
@@ -147,7 +223,7 @@
                 <th>Tracking ID</th>
                 <th>Customer</th>
                 <th>Product &amp; Qty</th>
-                <th>Destination</th>
+                <th>Driver &amp; Assignment</th>
                 <th>Current Location</th>
                 <th>Status</th>
                 <th>Last Updated</th>
@@ -165,6 +241,27 @@
     </section>
   </main>
 
+  <!-- Assign / Reassign Driver Modal -->
+  <div id="assignDriverModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="assignModalTitle">
+    <div class="modal-card">
+      <div class="card-header">
+        <h3 id="assignModalTitle" class="card-title">Assign Driver</h3>
+        <button type="button" class="btn btn-outline btn-sm" id="closeAssignModal">Close</button>
+      </div>
+      <div class="card-body">
+        <div id="assignError" class="alert-banner alert-error hidden"></div>
+        <form id="assignDriverForm" class="form-grid" style="grid-template-columns: 1fr;">
+          <input type="hidden" id="assignTrackingId" />
+          <div class="form-group">
+            <label for="assignDriverSelect">Select Available Driver *</label>
+            <select id="assignDriverSelect" class="form-control" required></select>
+          </div>
+          <button type="submit" class="btn btn-primary">Assign &amp; Notify Driver</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
   <!-- Update Status Modal -->
   <div id="updateModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="updateModalTitle">
     <div class="modal-card">
@@ -180,11 +277,19 @@
             <label for="updateStatusSelect">New Status *</label>
             <select id="updateStatusSelect" class="form-control" required>
               <option value="Created">Created</option>
+              <option value="Driver Assigned">Driver Assigned</option>
+              <option value="Awaiting Driver Acceptance">Awaiting Driver Acceptance</option>
+              <option value="Driver Accepted">Driver Accepted</option>
+              <option value="Driver Reached Pickup Location">Driver Reached Pickup Location</option>
+              <option value="Package Picked Up">Package Picked Up</option>
               <option value="Picked Up">Picked Up</option>
+              <option value="Delivery Started">Delivery Started</option>
               <option value="In Transit">In Transit</option>
               <option value="Out for Delivery">Out for Delivery</option>
               <option value="Delivered">Delivered</option>
+              <option value="Rejected">Rejected</option>
               <option value="Delayed">Delayed</option>
+              <option value="Cancelled">Cancelled</option>
             </select>
           </div>
           <div class="form-group">
@@ -214,6 +319,7 @@
     </div>
   </div>
 
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="anonymous"></script>
   <script src="https://cdn.socket.io/4.7.5/socket.io.min.js" crossorigin="anonymous"></script>
   <script type="module" src="/js/admin.js"></script>
 </body>

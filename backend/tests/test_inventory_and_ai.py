@@ -345,11 +345,25 @@ def test_same_day_demand_aggregation_and_approved_restock_to_shipment_flow(clien
     before_approve = client.post(f"/api/inventory/recommendations/{rec['id']}/create-shipment", headers=admin_headers)
     assert before_approve.status_code == 400
 
-    # Approve -> Dispatch Incoming Shipment -> Deliver -> Inventory replenished automatically!
+    # Approve -> Dispatch Incoming Shipment with explicit origin, destination & driver -> Deliver -> Inventory replenished!
     assert client.post(f"/api/inventory/recommendations/{rec['id']}/approve", headers=admin_headers).status_code == 200
-    ship_resp = client.post(f"/api/inventory/recommendations/{rec['id']}/create-shipment", headers=admin_headers)
+    ship_resp = client.post(
+        f"/api/inventory/recommendations/{rec['id']}/create-shipment",
+        json={
+            "origin": "Delhi",
+            "destination": "Karnataka",
+            "driver_id": 1,
+            "quantity": rec["recommended_qty"],
+        },
+        headers=admin_headers,
+    )
     assert ship_resp.status_code == 201
-    tracking_id = ship_resp.get_json()["shipment"]["tracking_id"]
+    created_ship = ship_resp.get_json()["shipment"]
+    tracking_id = created_ship["tracking_id"]
+    assert created_ship["driver_id"] == 1
+    assert created_ship["origin"] == "Delhi"
+    assert created_ship["destination"] == "Karnataka"
+    assert created_ship["assignment_status"] == "Awaiting Driver Acceptance"
     assert ship_resp.get_json()["recommendation"]["status"] == "ordered"
 
     # Ask AI about incoming shipments
@@ -365,3 +379,42 @@ def test_same_day_demand_aggregation_and_approved_restock_to_shipment_flow(clien
     )
     final_hist = client.get(f"/api/inventory/products/{pid}/history").get_json()
     assert final_hist["inventory"]["available_stock"] == 30 + rec["recommended_qty"]
+
+
+def test_damaged_stock_removal_and_delete_product(client, admin_headers, socket_client):
+    prod = client.post(
+        "/api/inventory/products",
+        json={
+            "name": "Damaged Test Paper",
+            "sku": "DM-DMG-01",
+            "category": "Paper",
+            "unit": "packs",
+            "available_stock": 80,
+            "minimum_threshold": 50,
+            "safety_stock": 20,
+        },
+        headers=admin_headers,
+    ).get_json()["product"]
+    pid = prod["id"]
+
+    socket_client.get_received()
+    # Write off 40 damaged packs -> stock drops to 40 (< min 50 -> low_stock_alert) WITHOUT adding demand history
+    dmg = client.post(
+        f"/api/inventory/products/{pid}/transactions",
+        json={"transaction_type": "damaged", "quantity": 40, "notes": "Water leak in bay 2"},
+        headers=admin_headers,
+    )
+    assert dmg.status_code == 201
+    assert dmg.get_json()["inventory"]["available_stock"] == 40
+    assert dmg.get_json()["low_stock_alert"]["risk_level"] == "High"
+
+    hist = client.get(f"/api/inventory/products/{pid}/history").get_json()
+    assert len(hist["demand_history"]) == 0
+    assert any(tx["transaction_type"] == "damaged" for tx in hist["transactions"])
+    assert any(e["name"] == "low_stock_alert" for e in socket_client.get_received())
+
+    # Unauthenticated delete blocked (401); Admin delete succeeds (200)
+    assert client.delete(f"/api/inventory/products/{pid}").status_code == 401
+    del_resp = client.delete(f"/api/inventory/products/{pid}", headers=admin_headers)
+    assert del_resp.status_code == 200
+    assert client.get(f"/api/inventory/products/{pid}/history").status_code == 404

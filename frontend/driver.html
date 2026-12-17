@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Driver GPS Console – Dunder Mifflin Logistics</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="anonymous" />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="navbar-inner">
+      <a href="/" class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+            <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
+            <line x1="12" y1="22.08" x2="12" y2="12"/>
+          </svg>
+        </div>
+        <div>
+          <span class="brand-title">Dunder Mifflin Logistics</span>
+          <span class="brand-subtitle">Driver Mobile GPS Console</span>
+        </div>
+      </a>
+
+      <button class="menu-toggle" id="menuToggle" aria-label="Toggle navigation">Menu</button>
+
+      <nav class="nav-links" id="navLinks">
+        <span class="nav-link active" style="cursor: default;">Driver Workspace</span>
+        <span class="live-pill" id="liveStatusPill">
+          <span class="live-dot"></span>
+          <span id="liveStatusText">Connecting...</span>
+        </span>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Driver Login -->
+    <section id="driverLoginSection" class="card" style="max-width: 460px; margin: 2rem auto;">
+      <div class="card-header">
+        <h1 class="card-title">Driver Sign In</h1>
+      </div>
+      <div class="card-body">
+        <div id="driverLoginError" class="alert-banner alert-error hidden"></div>
+        <form id="driverLoginForm" class="form-grid" style="grid-template-columns: 1fr;">
+          <div class="form-group">
+            <label for="driverUsername">Driver Username</label>
+            <input type="text" id="driverUsername" class="form-control" placeholder="e.g., darryl.philbin" required />
+          </div>
+          <div class="form-group">
+            <label for="driverPassword">Password</label>
+            <input type="password" id="driverPassword" class="form-control" placeholder="Enter password" required />
+          </div>
+          <button type="submit" class="btn btn-primary">Sign In as Driver</button>
+        </form>
+        <p style="margin: 1rem 0 0; font-size: 0.82rem; color: var(--text-muted);">
+          Driver-only portal. Seeded driver accounts: <code>darryl.philbin</code> or <code>dwight.schrute</code>.
+          <a href="/" style="color: var(--brand-primary); text-decoration: underline; margin-left: 0.35rem;">Back to main site</a>
+        </p>
+      </div>
+    </section>
+
+    <!-- Driver Workspace -->
+    <section id="driverWorkspace" class="hidden">
+      <div class="card">
+        <div class="card-header">
+          <div class="driver-profile-strip" style="width: 100%;">
+            <div>
+              <h1 class="card-title">Live Driver Dispatch &amp; GPS Telemetry</h1>
+              <span style="font-size: 0.84rem; color: var(--text-muted);">
+                Driver: <strong id="driverIdentityLabel">—</strong> &bull;
+                Vehicle: <strong id="driverVehicleLabel">—</strong> &bull;
+                Availability: <strong id="driverAvailabilityLabel">—</strong> &bull;
+                GPS Permission: <strong id="gpsPermissionLabel">Checking...</strong>
+              </span>
+            </div>
+            <button type="button" id="driverLogoutBtn" class="btn btn-outline btn-sm">Sign Out</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="driverGlobalAlert" class="alert-banner hidden"></div>
+
+      <div class="driver-layout">
+        <!-- Assigned Shipments Column -->
+        <aside class="card">
+          <div class="card-header">
+            <h2 class="card-title">Assigned Shipments</h2>
+            <button type="button" id="refreshDriverShipments" class="btn btn-outline btn-sm">Refresh</button>
+          </div>
+          <div class="card-body">
+            <div id="assignedShipmentsList" class="shipment-select-list">
+              <div class="empty-state">Loading assigned shipments...</div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Active Shipment Telemetry & Map Column -->
+        <div>
+          <div id="noShipmentSelected" class="card">
+            <div class="card-body empty-state">
+              Select an assigned shipment on the left to start delivery and stream live GPS coordinates.
+            </div>
+          </div>
+
+          <div id="activeDriverPanel" class="hidden">
+            <div id="driverDemoBanner" class="demo-banner hidden">
+              <span>DEMO MODE ACTIVE — Transmitting simulated route coordinates (not real phone GPS)</span>
+              <button type="button" id="stopDemoBtnBanner" class="btn btn-danger btn-sm">Stop Demo</button>
+            </div>
+
+            <!-- New Assignment Accept / Reject Banner -->
+            <div id="pendingAcceptanceCard" class="driver-assignment-card hidden">
+              <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem;">
+                <div>
+                  <strong style="font-size: 1rem;">New Delivery Assignment — Action Required</strong>
+                  <div style="font-size: 0.86rem; color: #78350f; margin-top: 0.2rem;">
+                    Accept this delivery to unlock live GPS tracking and status updates, or reject with a reason so Admin can reassign.
+                  </div>
+                </div>
+                <div style="display: flex; flex-wrap: wrap; gap: 0.5rem;">
+                  <button type="button" id="acceptDeliveryBtn" class="btn btn-primary">ACCEPT DELIVERY</button>
+                  <button type="button" id="rejectDeliveryBtn" class="btn btn-danger">REJECT DELIVERY</button>
+                </div>
+              </div>
+              <div id="rejectReasonBox" class="hidden" style="margin-top: 0.75rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
+                <input type="text" id="rejectReasonInput" class="form-control" style="flex: 1 1 240px;" placeholder="Optional rejection reason (e.g., Vehicle maintenance)" />
+                <button type="button" id="confirmRejectBtn" class="btn btn-danger btn-sm">Confirm Reject</button>
+                <button type="button" id="cancelRejectBtn" class="btn btn-outline btn-sm">Cancel</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <span style="font-size: 0.78rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Selected Shipment</span>
+                  <h2 id="activeTrackingTitle" class="card-title" style="font-family: monospace;">—</h2>
+                  <div id="activeShipmentMeta" style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 0.2rem;"></div>
+                </div>
+                <span id="activeStatusBadge" class="badge">—</span>
+              </div>
+
+              <div class="card-body">
+                <!-- Route & Navigation Summary (Visible before accepting & during delivery) -->
+                <div class="telemetry-grid" style="margin-bottom: 0.85rem;">
+                  <div class="telemetry-card">
+                    <div class="telemetry-label">Pickup Address</div>
+                    <div class="telemetry-value" id="routeOriginText" style="font-size: 0.92rem;">—</div>
+                  </div>
+                  <div class="telemetry-card">
+                    <div class="telemetry-label">Delivery Destination</div>
+                    <div class="telemetry-value" id="routeDestText" style="font-size: 0.92rem;">—</div>
+                  </div>
+                  <div class="telemetry-card">
+                    <div class="telemetry-label">Route Distance &amp; Est. Drive</div>
+                    <div class="telemetry-value" id="routeDistText" style="font-size: 0.95rem;">—</div>
+                    <div class="telemetry-sub" id="routeDurText">Calculating route...</div>
+                  </div>
+                  <div class="telemetry-card" style="display: flex; flex-direction: column; justify-content: center;">
+                    <div class="telemetry-label">External Navigation</div>
+                    <a id="openMapsNavLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="margin-top: 0.35rem;">
+                      Open Directions in Maps
+                    </a>
+                  </div>
+                </div>
+
+                <div id="driverActionControls" style="display: flex; flex-wrap: wrap; gap: 0.65rem; margin-bottom: 1rem;">
+                  <button type="button" id="startDeliveryBtn" class="btn btn-primary">Start Delivery</button>
+                  <button type="button" id="startGpsBtn" class="btn btn-accent">Start GPS Tracking</button>
+                  <button type="button" id="stopGpsBtn" class="btn btn-danger hidden">Stop Tracking</button>
+                </div>
+
+                <div id="gpsErrorBanner" class="alert-banner alert-error hidden"></div>
+                <div id="gpsOfflineQueueBanner" class="alert-banner alert-warning hidden"></div>
+
+                <div class="telemetry-grid">
+                  <div class="telemetry-card">
+                    <div class="telemetry-label">Latitude</div>
+                    <div class="telemetry-value" id="driverLatVal">—</div>
+                  </div>
+                  <div class="telemetry-card">
+                    <div class="telemetry-label">Longitude</div>
+                    <div class="telemetry-value" id="driverLngVal">—</div>
+                  </div>
+                  <div class="telemetry-card">
+                    <div class="telemetry-label">Speed</div>
+                    <div class="telemetry-value" id="driverSpeedVal">—</div>
+                  </div>
+                  <div class="telemetry-card">
+                    <div class="telemetry-label">Accuracy / Last Sent</div>
+                    <div class="telemetry-value" id="driverAccVal">—</div>
+                    <div class="telemetry-sub" id="driverLastSentVal">Not started</div>
+                  </div>
+                </div>
+
+                <div id="driverMap" class="map-container"></div>
+
+                <div id="routeDirectionsBox" class="hidden" style="margin-top: 1rem; padding: 0.85rem 1rem; background: var(--bg-subtle); border-radius: var(--radius-sm); border: 1px solid var(--border-color);">
+                  <strong style="font-size: 0.86rem; display: block; margin-bottom: 0.45rem;">Route Directions &amp; Turns</strong>
+                  <ol id="routeDirectionsList" style="margin: 0; padding-left: 1.25rem; font-size: 0.82rem; color: var(--text-secondary); max-height: 170px; overflow-y: auto;"></ol>
+                </div>
+              </div>
+            </div>
+
+            <!-- Shipment Status Update Controls -->
+            <div class="card">
+              <div class="card-header">
+                <h3 class="card-title">Update Shipment Status</h3>
+              </div>
+              <div class="card-body">
+                <form id="driverStatusForm" class="form-grid">
+                  <div class="form-group">
+                    <label for="driverStatusSelect">Status</label>
+                    <select id="driverStatusSelect" class="form-control" required>
+                      <option value="Driver Reached Pickup Location">Driver Reached Pickup Location</option>
+                      <option value="Package Picked Up">Package Picked Up</option>
+                      <option value="Delivery Started">Delivery Started</option>
+                      <option value="In Transit">In Transit</option>
+                      <option value="Out for Delivery">Out for Delivery</option>
+                      <option value="Delivered">Delivered</option>
+                      <option value="Delayed">Delayed</option>
+                      <option value="Cancelled">Cancelled</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label for="driverLocationLabel">Location Label</label>
+                    <input type="text" id="driverLocationLabel" class="form-control" placeholder="e.g., Allentown Hub, PA" required />
+                  </div>
+                  <div class="form-group full">
+                    <label for="driverStatusNotes">Driver Notes</label>
+                    <input type="text" id="driverStatusNotes" class="form-control" placeholder="e.g., Arrived at customer dock" />
+                  </div>
+                  <div class="form-group full" style="align-items: flex-start;">
+                    <button type="submit" class="btn btn-primary">Save Status Update</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+
+            <!-- Separate Demo GPS Simulator -->
+            <div class="card" style="border-color: #f59e0b;">
+              <div class="card-header" style="background: #fffbeb;">
+                <div>
+                  <h3 class="card-title">Demo GPS Simulator (DEMO MODE)</h3>
+                  <span style="font-size: 0.8rem; color: #92400e;">
+                    For hackathon demos when indoors: moves along the real OSRM road route and clearly marks all data as simulated.
+                  </span>
+                </div>
+                <span class="badge" style="background: #fef3c7; color: #92400e;">DEMO MODE</span>
+              </div>
+              <div class="card-body" style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem;">
+                <button type="button" id="startDemoBtn" class="btn btn-warning">Start Demo Route Simulation</button>
+                <button type="button" id="stopDemoBtn" class="btn btn-outline hidden">Stop Demo Simulation</button>
+                <span id="demoProgressText" style="font-size: 0.85rem; color: var(--text-secondary);"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js" crossorigin="anonymous"></script>
+  <script type="module" src="/js/driver.js"></script>
+</body>
+</html>

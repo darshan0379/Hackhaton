@@ -3,7 +3,7 @@
 from app.extensions import db
 from app.models.user import utc_now
 
-TRANSACTION_TYPES = ("incoming", "outgoing", "adjustment")
+TRANSACTION_TYPES = ("incoming", "outgoing", "damaged", "adjustment")
 
 
 class InventoryTransaction(db.Model):

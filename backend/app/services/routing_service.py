@@ -77,7 +77,7 @@ def fetch_osrm_route(start_lat: float, start_lng: float, end_lat: float, end_lng
     url = (
         f"{base_url}/route/v1/driving/"
         f"{start_lng:.6f},{start_lat:.6f};{end_lng:.6f},{end_lat:.6f}"
-        "?overview=full&geometries=geojson"
+        "?overview=full&geometries=geojson&steps=true"
     )
     try:
         resp = requests.get(url, timeout=timeout_s)
@@ -94,10 +94,28 @@ def fetch_osrm_route(start_lat: float, start_lng: float, end_lat: float, end_lng
         if not latlngs:
             latlngs = [[start_lat, start_lng], [end_lat, end_lng]]
 
+        steps_out = []
+        for leg in best.get("legs") or []:
+            for step in leg.get("steps") or []:
+                maneuver = step.get("maneuver") or {}
+                m_type = str(maneuver.get("type", "")).replace("_", " ").title()
+                m_mod = str(maneuver.get("modifier", "")).strip()
+                road = str(step.get("name", "")).strip() or "local road"
+                instruction = f"{m_type} {m_mod}".strip()
+                if road:
+                    instruction = f"{instruction} onto {road}" if instruction else f"Continue on {road}"
+                steps_out.append({
+                    "instruction": instruction,
+                    "road": road,
+                    "distance_m": round(float(step.get("distance", 0.0)), 1),
+                    "duration_s": int(round(float(step.get("duration", 0.0)))),
+                })
+
         return {
             "coordinates": latlngs,
             "distance_m": round(float(best.get("distance", 0.0)), 1),
             "duration_s": int(round(float(best.get("duration", 0.0)))),
+            "steps": steps_out[:25],
             "source": "osrm",
             "note": "Estimated via OSRM road speed profile (live traffic not included).",
         }

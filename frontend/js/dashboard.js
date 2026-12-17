@@ -5,7 +5,7 @@ import {
   setupMobileNav,
   statusBadgeClass,
 } from "./api.js";
-import { connectSocket, showToast } from "./socket.js";
+import { connectSocket, refreshLowStockBanner, showToast } from "./socket.js";
 
 let activeStatusFilter = "";
 let activeSearchQuery = "";
@@ -139,6 +139,17 @@ function initRealtime() {
       );
       loadDashboardData(shipment.tracking_id);
     },
+    onInventoryUpdated: () => {
+      refreshLowStockBanner();
+    },
+    onLowStockAlert: (alert) => {
+      showToast(
+        `Low Stock Alert (${alert.risk_level})`,
+        alert.message,
+        alert.risk_level === "High" ? "error" : "warning"
+      );
+      refreshLowStockBanner();
+    },
   });
 }
 
@@ -146,5 +157,6 @@ document.addEventListener("DOMContentLoaded", () => {
   setupMobileNav();
   setupInteractions();
   loadDashboardData();
+  refreshLowStockBanner();
   initRealtime();
 });

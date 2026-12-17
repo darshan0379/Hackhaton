@@ -1,13 +1,23 @@
-# Dunder Mifflin – Real-Time Shipment Tracker
+# Dunder Mifflin – Live GPS Shipment Tracking System
 
-A full-stack real-time logistics and shipment tracking web application built for Dunder Mifflin Paper Company using **HTML/CSS/JavaScript**, **Python Flask**, **Flask-SocketIO**, and **MySQL**.
+A real-time GPS-based logistics and shipment tracking platform built for Dunder Mifflin Paper Company with **HTML/CSS/JavaScript**, **Leaflet.js + OpenStreetMap**, **OSRM Routing**, **Python Flask**, **Flask-SocketIO**, and **MySQL**.
 
-## Features
+## Key Capabilities
 
-- **Live Logistics Dashboard (`/`)**: Real-time KPI cards (Total, Delivered, In Transit, Delayed), status filter pills, quick tracking lookup, and recent shipments table that updates live via Socket.IO.
-- **Customer Tracking Portal (`/track.html`)**: Search by tracking ID (or click sample shipments), view shipment details, 5-stage progress stepper, last updated timestamp, and full status timeline with instant live alerts when status changes.
-- **Administrator Console (`/admin.html`)**: Authenticated dispatch panel to create shipments with auto-generated unique tracking IDs (`DM-YYYY-XXXXXX`), update shipment locations & statuses (`Created`, `Picked Up`, `In Transit`, `Out for Delivery`, `Delivered`, `Delayed`), and inspect immutable shipment history.
-- **Append-Only Audit Trail**: Every status update is inserted into `shipment_updates` with timestamp, location, author, and notes rather than overwriting prior records.
+- **Driver Mobile GPS Console (`/driver.html`)**:
+  - Authenticated driver login (`darryl.philbin`, `dwight.schrute`) with assigned shipment list.
+  - Continuous live GPS streaming via browser Geolocation `watchPosition()` (throttled to ~6 seconds, with offline buffering and permission/timeout error handling).
+  - Live Leaflet map showing pickup origin, destination, planned route, vehicle position, and GPS accuracy circle.
+  - Start Delivery, Stop Tracking, and Status Update controls (auto-stops GPS tracking when marked `Delivered`).
+- **Separate Demo GPS Simulator (`DEMO MODE`)**:
+  - Steps along the real OSRM road route between origin and destination for indoor/hackathon demonstrations.
+  - Explicitly tags all simulated coordinates (`is_simulated = true`) and displays a prominent **`DEMO MODE`** banner on both driver and customer views.
+- **Customer Live Map Tracking (`/track.html`)**:
+  - Authorized tracking access using **Tracking ID + Access Code**, issuing a scoped Socket.IO room token so locations are never broadcast to unrelated customers.
+  - Interactive Leaflet.js map displaying pickup marker, destination marker, solid blue **actual travelled route**, dashed teal **remaining route**, and a **live moving vehicle marker**.
+  - Displays total route distance, travelled distance, remaining distance, OSRM-based ETA (with explicit notes for stopped vehicles, low GPS accuracy, or offline fallback), and stale-GPS warnings.
+- **Operations Dashboard (`/`) & Admin Console (`/admin.html`)**:
+  - Live KPI cards, status filtering, driver assignment, destination coordinate presets, access code generation, and append-only status history.
 
 ## Project Structure
 
@@ -15,99 +25,110 @@ A full-stack real-time logistics and shipment tracking web application built for
 dunder-supply-chain/
 ├── frontend/
 │   ├── index.html            # Live logistics dashboard
-│   ├── track.html            # Customer shipment lookup & status timeline
-│   ├── admin.html            # Admin login, create shipment & status update UI
-│   ├── css/
-│   │   └── styles.css        # Responsive design system
+│   ├── track.html            # Customer live GPS map, ETA & timeline
+│   ├── driver.html           # Driver GPS console & Demo Mode simulator
+│   ├── admin.html            # Admin login, dispatch & status updates
+│   ├── css/styles.css        # Responsive design system
 │   └── js/
-│       ├── api.js            # Fetch wrapper, auth storage & XSS-safe helpers
-│       ├── socket.js         # Socket.IO real-time client & toast notifications
-│       ├── dashboard.js      # Dashboard KPI & table live sync
-│       ├── track.js          # Customer tracking details & timeline live sync
-│       └── admin.js          # Admin actions & history modal
+│       ├── api.js            # Fetch client, scoped auth & distance/ETA formatters
+│       ├── socket.js         # Socket.IO client & toast notifications
+│       ├── dashboard.js      # Dashboard KPI & table sync
+│       ├── driver.js         # watchPosition() GPS streaming & Demo simulator
+│       ├── track.js          # Leaflet live map, travelled/remaining routes & ETA
+│       └── admin.js          # Admin dispatch, driver assignment & history modal
 ├── backend/
 │   ├── app/
 │   │   ├── __init__.py       # Flask app factory, logging & error handlers
 │   │   ├── config.py         # Environment-driven configuration
 │   │   ├── extensions.py     # SQLAlchemy, CORS & SocketIO instances
-│   │   ├── sockets.py        # Socket.IO room handlers
-│   │   ├── models/           # User, Shipment, ShipmentUpdate ORM models
-│   │   ├── services/         # Auth, tracking ID generator & shipment logic
-│   │   ├── routes/           # REST API blueprints & static frontend serving
-│   │   └── utils/            # Validators & @admin_required decorator
-│   ├── tests/                # Pytest test suite (CRUD, validation, DB errors, SocketIO)
+│   │   ├── sockets.py        # Authorized Socket.IO room handlers
+│   │   ├── models/           # User, Driver, Shipment, ShipmentLocation, ShipmentUpdate
+│   │   ├── services/         # Auth, OSRM routing/ETA, GPS ingestion & shipment logic
+│   │   ├── routes/           # Auth, Driver/Demo, Shipment/Track & Web blueprints
+│   │   └── utils/            # Input/GPS validators & auth decorators
+│   ├── tests/                # Pytest suite (GPS, ETA, security, realtime, DB errors)
 │   ├── run.py                # Application entrypoint
-│   ├── seed.py               # Idempotent sample data & admin user seeder
+│   ├── seed.py               # Idempotent sample users, drivers & GPS shipments seeder
 │   └── requirements.txt      # Python dependencies
 ├── database/
-│   ├── schema.sql            # MySQL 8.0 DDL (users, shipments, shipment_updates)
-│   └── seed.sql              # Sample Dunder Mifflin shipments SQL
+│   ├── schema.sql            # MySQL 8.0 DDL
+│   └── seed.sql              # Sample SQL records
 ├── docs/
-│   └── architecture.md       # System architecture, ERD & API contract
-├── .env.example              # Environment variable template
+│   └── architecture.md       # System architecture & security model
+├── .env.example
 ├── .gitignore
 └── README.md
 ```
 
-## Setup & Installation
+## Setup & Running Locally
 
-### 1. Clone & Install Python Dependencies
+### 1. Install Dependencies
 
-```bash
+```powershell
 cd backend
-python -m venv .venv
-# Windows PowerShell:
-.\.venv\Scripts\Activate.ps1
-# macOS/Linux:
-# source .venv/bin/activate
-
 pip install -r requirements.txt
 ```
 
-### 2. Configure Environment Variables
+### 2. Configure Environment (`.env`)
 
-Copy `.env.example` to `.env` in the project root and fill in your MySQL credentials and `SECRET_KEY`:
+Copy `.env.example` to `.env` in the repository root and configure either MySQL (`DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`) or SQLite (`DATABASE_URL=sqlite:///d:/Hackhaton/dunder_dev.db`).
 
-```bash
-cp .env.example .env
-```
+### 3. Initialize & Seed Database
 
-Key variables in `.env`:
-- `SECRET_KEY`: Random secret used to sign admin session tokens.
-- `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`: MySQL connection details.
-- `SEED_ADMIN_USERNAME`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`: Initial admin user created by `seed.py`.
+```powershell
+# If using MySQL, run schema first:
+# mysql -u root -p < database/schema.sql
 
-*(For a quick local dry run without MySQL running, you can set `DATABASE_URL=sqlite:///dunder_dev.db` in `.env`.)*
-
-### 3. Initialize MySQL Database & Seed Sample Data
-
-Create the schema in MySQL:
-
-```bash
-mysql -u root -p < database/schema.sql
-```
-
-Then run the Python seed script to create the admin account (with a securely hashed password) and 6 sample Dunder Mifflin shipments:
-
-```bash
 python backend/seed.py
 ```
 
-### 4. Run the Application
+Seeded accounts:
+- **Admin (`/admin.html`)**: `michael.scott` / `dunder-paper-admin`
+- **Drivers (`/driver.html`)**: `darryl.philbin` / `dunder-driver-1` and `dwight.schrute` / `dunder-driver-1`
+- **Sample Tracking IDs & Access Codes**:
+  - `DM-2026-100001` (Code: `1001`) — Delivered
+  - `DM-2026-100003` (Code: `1003`) — In Transit (Scranton → Philadelphia)
+  - `DM-2026-100004` (Code: `1004`) — Delayed (Scranton → NYC)
 
-```bash
+### 4. Start the Server
+
+```powershell
 python backend/run.py
 ```
 
-Open your browser at:
-- **Dashboard**: `http://localhost:5000/`
-- **Customer Tracking**: `http://localhost:5000/track.html`
-- **Admin Portal**: `http://localhost:5000/admin.html`
+Open:
+- **Dashboard:** `http://localhost:5000/`
+- **Customer Tracking:** `http://localhost:5000/track.html`
+- **Driver GPS Console:** `http://localhost:5000/driver.html`
+- **Admin Portal:** `http://localhost:5000/admin.html`
+
+> **Note on Mobile GPS & HTTPS:** Browsers allow `navigator.geolocation.watchPosition()` on `http://localhost` for local testing, but **require HTTPS** when accessed from a phone over a network IP or public domain. In production, terminate TLS/HTTPS in front of Flask (e.g., Nginx, Caddy, or Cloudflare Tunnel).
 
 ## Running Automated Tests
 
-The test suite uses an isolated in-memory database and covers shipment creation, unique tracking ID generation, search, status updates, history preservation, input validation, invalid tracking IDs, database connection failures, and real-time Socket.IO broadcasts:
-
-```bash
+```powershell
 pytest backend/tests -v
 ```
+
+
+---
+
+## Checkpoint 2: Inventory Prediction, Restocking & Agentic AI
+
+Open **`http://localhost:5000/inventory.html`** to access:
+- **Inventory KPIs & Charts**: Total products, products at risk, restock alerts, pending AI approvals, stock vs. minimum threshold bar chart, and per-product consumption trend line chart.
+- **Shortage Forecasting**: Transparent moving-average consumption forecasts, `High` / `Medium` / `Low` risk badges, expected shortage dates, and honest `insufficient` confidence reporting when demand history is missing.
+- **Restock Recommendations & Admin Approval**: Reorder quantity recommendations factoring in current stock, average daily demand, supplier lead time, and safety stock—requiring explicit Administrator approval before confirming any order.
+- **Agentic AI Inventory Assistant**: Live executive briefing and natural-language Q&A explaining shortages, urgent priorities, and pending recommendations.
+- **Automatic Delivery-to-Inventory Sync**: Marking an **incoming** shipment linked to an inventory product (such as seeded `DM-2026-100007` carrying `500` packs of `A4 Paper`) as `Delivered` automatically increments warehouse stock and records an `InventoryTransaction`.
+
+
+---
+
+## Separate Driver Module & Real-Time Admin Synchronization
+
+- **Admin Assignment & Live Fleet Map (`/admin.html`)**:
+  - Assign or reassign drivers to shipments (`POST /api/shipments/<tracking_id>/assign`) with live `Awaiting Driver Acceptance`, `Driver Accepted`, and `Rejected` status badges.
+  - Monitor multiple active drivers simultaneously on the **Live Driver Fleet Map** (`GET /api/admin/fleet` + `driver_location_updated` WebSocket events) with remaining distance, ETA, and last GPS update time.
+- **Dedicated Driver Portal (`/driver.html`)**:
+  - Displays driver profile, live new delivery notifications (`driver_assignment_received`), **ACCEPT DELIVERY** / **REJECT DELIVERY** actions, validated status transitions (`Driver Reached Pickup Location`, `Package Picked Up`, `Delivery Started`, `In Transit`, `Out for Delivery`, `Delivered`, `Delayed`, `Cancelled`), and live browser GPS (`watchPosition()`).

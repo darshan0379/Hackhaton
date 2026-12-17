@@ -33,8 +33,8 @@ def test_realtime_dashboard_and_authorized_tracking_updates(app, client, admin_h
     unauth_events = socket_client.get_received()
     assert any(e["name"] == "tracking_error" for e in unauth_events)
 
-    # 3. Authorize customer via /api/track/<id>?code=4321 and join room
-    track_resp = client.get(f"/api/track/{tracking_id}?code=4321")
+    # 3. Authorize customer via /api/track/<id> and join room
+    track_resp = client.get(f"/api/track/{tracking_id}")
     assert track_resp.status_code == 200
     tracking_token = track_resp.get_json()["tracking_token"]
 
@@ -90,8 +90,8 @@ def test_multiple_shipment_sessions_do_not_leak_locations(app, client, admin_hea
         headers=admin_headers,
     ).get_json()["shipment"]
 
-    token1 = client.get(f"/api/track/{s1['tracking_id']}?code=1111").get_json()["tracking_token"]
-    token2 = client.get(f"/api/track/{s2['tracking_id']}?code=2222").get_json()["tracking_token"]
+    token1 = client.get(f"/api/track/{s1['tracking_id']}").get_json()["tracking_token"]
+    token2 = client.get(f"/api/track/{s2['tracking_id']}").get_json()["tracking_token"]
 
     sock_a = socketio.test_client(app)
     sock_b = socketio.test_client(app)

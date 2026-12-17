@@ -4,6 +4,7 @@ from flask import Blueprint, g, jsonify, request
 
 from app.models.driver import Driver
 from app.models.shipment import Shipment
+from app.services.assignment_service import accept_driver_assignment, reject_driver_assignment
 from app.services.gps_service import (
     ForbiddenError,
     get_demo_route_waypoints,
@@ -35,6 +36,42 @@ def driver_shipments():
     try:
         items = list_driver_shipments(g.current_driver, is_admin=is_admin)
         return jsonify({"shipments": items, "count": len(items)}), 200
+    except DatabaseError as exc:
+        return jsonify({"error": str(exc)}), 503
+
+
+@driver_bp.post("/driver/assignments/<tracking_id>/accept")
+@driver_required
+def accept_assignment(tracking_id: str):
+    """Allow the assigned driver to accept an incoming delivery assignment."""
+    try:
+        result = accept_driver_assignment(tracking_id, g.current_driver)
+        return jsonify({**result, "message": "Delivery accepted."}), 200
+    except ValidationError as exc:
+        return jsonify({"error": exc.message, "details": exc.errors}), 409
+    except NotFoundError as exc:
+        return jsonify({"error": str(exc)}), 404
+    except ForbiddenError as exc:
+        return jsonify({"error": str(exc)}), 403
+    except DatabaseError as exc:
+        return jsonify({"error": str(exc)}), 503
+
+
+@driver_bp.post("/driver/assignments/<tracking_id>/reject")
+@driver_required
+def reject_assignment(tracking_id: str):
+    """Allow the assigned driver to reject an assignment with an optional reason."""
+    payload = request.get_json(silent=True) or {}
+    reason = str(payload.get("reason", ""))
+    try:
+        result = reject_driver_assignment(tracking_id, g.current_driver, reason=reason)
+        return jsonify({**result, "message": "Delivery rejected."}), 200
+    except ValidationError as exc:
+        return jsonify({"error": exc.message, "details": exc.errors}), 400
+    except NotFoundError as exc:
+        return jsonify({"error": str(exc)}), 404
+    except ForbiddenError as exc:
+        return jsonify({"error": str(exc)}), 403
     except DatabaseError as exc:
         return jsonify({"error": str(exc)}), 503
 
@@ -119,12 +156,36 @@ def driver_update_status(tracking_id: str):
         if not g.current_driver or shipment.driver_id != g.current_driver.id:
             return jsonify({"error": "You are not assigned to this shipment."}), 403
 
-        updated = update_shipment_status(normalized_id, payload, user_id=g.current_user.id)
+        updated = update_shipment_status(
+            normalized_id,
+            payload,
+            user_id=g.current_user.id,
+            enforce_driver_transitions=True,
+        )
         return jsonify({"shipment": updated, "message": "Shipment status updated."}), 200
     except ValidationError as exc:
         return jsonify({"error": exc.message, "details": exc.errors}), 400
     except NotFoundError as exc:
         return jsonify({"error": str(exc)}), 404
+    except DatabaseError as exc:
+        return jsonify({"error": str(exc)}), 503
+
+
+@driver_bp.get("/driver/shipments/<tracking_id>/route")
+@driver_required
+def driver_shipment_route(tracking_id: str):
+    """Return planned road route, distance, duration, and turn steps for the assigned driver."""
+    try:
+        normalized_id = validate_tracking_id(tracking_id)
+        shipment = Shipment.query.filter_by(tracking_id=normalized_id).first()
+        if not shipment:
+            return jsonify({"error": f"No shipment found with tracking ID '{normalized_id}'."}), 404
+        if not g.current_driver or shipment.driver_id != g.current_driver.id:
+            return jsonify({"error": "You are not assigned to this shipment."}), 403
+        data = get_demo_route_waypoints(normalized_id)
+        return jsonify(data), 200
+    except ValidationError as exc:
+        return jsonify({"error": exc.message, "details": exc.errors}), 400
     except DatabaseError as exc:
         return jsonify({"error": str(exc)}), 503
 

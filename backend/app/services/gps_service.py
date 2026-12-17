@@ -289,12 +289,9 @@ def record_driver_location(
     return event_payload
 
 
-def get_authorized_tracking_bundle(tracking_id: str, access_code: str | None) -> dict:
-    """Authorize customer tracking access and return live map, route, ETA, and history."""
+def get_authorized_tracking_bundle(tracking_id: str, access_code: str | None = None) -> dict:
+    """Return live map, route, ETA, history, and scoped SocketIO token for a valid tracking ID."""
     normalized_id = validate_tracking_id(tracking_id)
-    cleaned_code = (access_code or "").strip()
-    if not cleaned_code:
-        raise ForbiddenError("Tracking access code is required to view live shipment details.")
 
     try:
         shipment = Shipment.query.filter_by(tracking_id=normalized_id).first()
@@ -305,8 +302,9 @@ def get_authorized_tracking_bundle(tracking_id: str, access_code: str | None) ->
     if not shipment:
         raise NotFoundError(f"No shipment found with tracking ID '{normalized_id}'.")
 
-    if not hmac.compare_digest(str(shipment.access_code), cleaned_code):
-        raise ForbiddenError("Invalid tracking access code for this shipment.")
+    if access_code is not None and str(access_code).strip():
+        if not hmac.compare_digest(str(shipment.access_code), str(access_code).strip()):
+            raise ForbiddenError("Invalid tracking access code for this shipment.")
 
     locations = ShipmentLocation.query.filter_by(shipment_id=shipment.id).order_by(
         ShipmentLocation.recorded_at.asc(), ShipmentLocation.id.asc()
@@ -372,7 +370,15 @@ def get_demo_route_waypoints(tracking_id: str) -> dict:
 
     return {
         "tracking_id": shipment.tracking_id,
+        "origin": shipment.origin,
+        "destination": shipment.destination,
+        "origin_lat": shipment.origin_lat,
+        "origin_lng": shipment.origin_lng,
+        "dest_lat": shipment.dest_lat,
+        "dest_lng": shipment.dest_lng,
         "waypoints": coords,
+        "full_coordinates": route["coordinates"],
+        "steps": route.get("steps", []),
         "distance_m": route["distance_m"],
         "duration_s": route["duration_s"],
         "source": route["source"],

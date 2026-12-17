@@ -302,8 +302,8 @@ def validate_stock_transaction(payload: dict | None) -> dict:
 
     errors: dict[str, str] = {}
     tx_type = (payload.get("transaction_type") or "").strip().lower()
-    if tx_type not in ("incoming", "outgoing", "adjustment"):
-        errors["transaction_type"] = "Transaction type must be 'incoming', 'outgoing', or 'adjustment'."
+    if tx_type not in ("incoming", "outgoing", "damaged", "adjustment"):
+        errors["transaction_type"] = "Transaction type must be 'incoming', 'outgoing', 'damaged', or 'adjustment'."
 
     min_qty = 0 if tx_type == "adjustment" else 1
     quantity = _parse_int(payload.get("quantity"), "quantity", min_qty, 10_000_000, True, None, errors)
@@ -316,7 +316,7 @@ def validate_stock_transaction(payload: dict | None) -> dict:
         "transaction_type": tx_type,
         "quantity": quantity,
         "notes": notes,
-        "record_demand": bool(payload.get("record_demand", tx_type == "outgoing")),
+        "record_demand": bool(payload.get("record_demand", tx_type == "outgoing")) if tx_type != "damaged" else False,
     }
 
 

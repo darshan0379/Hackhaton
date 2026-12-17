@@ -1,5 +1,13 @@
 """Business services package."""
 
+from app.services.assignment_service import (
+    ALLOWED_DRIVER_TRANSITIONS,
+    accept_driver_assignment,
+    assign_driver_to_shipment,
+    get_admin_fleet_overview,
+    reject_driver_assignment,
+    validate_driver_status_transition,
+)
 from app.services.assistant_service import (
     answer_inventory_question,
     decide_recommendation,
@@ -81,4 +89,10 @@ __all__ = [
     "generate_inventory_briefing",
     "answer_inventory_question",
     "decide_recommendation",
+    "ALLOWED_DRIVER_TRANSITIONS",
+    "accept_driver_assignment",
+    "assign_driver_to_shipment",
+    "get_admin_fleet_overview",
+    "reject_driver_assignment",
+    "validate_driver_status_transition",
 ]

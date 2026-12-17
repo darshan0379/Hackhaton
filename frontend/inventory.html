@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Inventory Prediction &amp; AI Assistant – Dunder Mifflin Logistics</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="navbar-inner">
+      <a href="/" class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+            <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
+            <line x1="12" y1="22.08" x2="12" y2="12"/>
+          </svg>
+        </div>
+        <div>
+          <span class="brand-title">Dunder Mifflin Logistics</span>
+          <span class="brand-subtitle">Inventory Forecasting &amp; Agentic AI</span>
+        </div>
+      </a>
+
+      <button class="menu-toggle" id="menuToggle" aria-label="Toggle navigation">Menu</button>
+
+      <nav class="nav-links" id="navLinks">
+        <a href="/" class="nav-link">Dashboard</a>
+        <a href="/track.html" class="nav-link">Track Shipment</a>
+        <a href="/driver.html" class="nav-link">Driver GPS</a>
+        <a href="/inventory.html" class="nav-link active">Inventory &amp; AI</a>
+        <a href="/admin.html" class="nav-link">Admin Portal</a>
+        <span class="live-pill" id="liveStatusPill">
+          <span class="live-dot"></span>
+          <span id="liveStatusText">Connecting...</span>
+        </span>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="lowStockBanner" class="hidden"></div>
+    <section class="hero-card">
+      <div class="hero-copy">
+        <h1>Inventory Shortage Prediction &amp; Smart Restocking</h1>
+        <p>Moving-average consumption forecasting, supplier lead-time reorder math, and human-approved Agentic AI alerts.</p>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;">
+        <span id="invAdminBadge" class="live-pill">Checking admin auth...</span>
+        <button type="button" id="openAddSupplierBtn" class="btn btn-outline">+ Add Supplier</button>
+        <button type="button" id="openAddProductBtn" class="btn btn-accent">+ Add Product</button>
+      </div>
+    </section>
+
+    <div id="invNoticeBanner" class="alert-banner alert-warning hidden">
+      Admin approval is required to add products, record stock movements, or approve reorder recommendations.
+      <a href="/admin.html" style="text-decoration: underline; font-weight: 700;">Sign in on Admin Portal</a>.
+    </div>
+
+    <!-- KPI Cards -->
+    <section class="kpi-grid" aria-label="Inventory KPIs">
+      <article class="kpi-card">
+        <div>
+          <div class="kpi-label">Total Products</div>
+          <div class="kpi-value" id="kpiTotalProducts">—</div>
+        </div>
+        <div class="kpi-icon total" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+          </svg>
+        </div>
+      </article>
+
+      <article class="kpi-card">
+        <div>
+          <div class="kpi-label">Products At Risk</div>
+          <div class="kpi-value" id="kpiAtRisk">—</div>
+        </div>
+        <div class="kpi-icon delayed" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+            <line x1="12" y1="9" x2="12" y2="13"/>
+            <line x1="12" y1="17" x2="12.01" y2="17"/>
+          </svg>
+        </div>
+      </article>
+
+      <article class="kpi-card">
+        <div>
+          <div class="kpi-label">Requiring Restock</div>
+          <div class="kpi-value" id="kpiRestockNeeded">—</div>
+        </div>
+        <div class="kpi-icon transit" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="23 4 23 10 17 10"/>
+            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+          </svg>
+        </div>
+      </article>
+
+      <article class="kpi-card">
+        <div>
+          <div class="kpi-label">Pending AI Approvals</div>
+          <div class="kpi-value" id="kpiPendingApprovals">—</div>
+        </div>
+        <div class="kpi-icon delivered" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M9 11l3 3L22 4"/>
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+          </svg>
+        </div>
+      </article>
+    </section>
+
+    <!-- Charts Grid -->
+    <section class="charts-grid">
+      <div class="card" style="margin-bottom: 0;">
+        <div class="card-header">
+          <h2 class="card-title">Stock Level vs. Minimum Threshold</h2>
+          <span style="font-size: 0.78rem; color: var(--text-muted);">Live warehouse balances</span>
+        </div>
+        <div class="card-body">
+          <div class="chart-box">
+            <canvas id="stockComparisonChart"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom: 0;">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Demand &amp; Stock Depletion Trend</h2>
+            <span id="trendProductBadge" style="font-size: 0.78rem; color: var(--text-muted);">Select a product below</span>
+          </div>
+          <div style="display: flex; gap: 0.4rem; align-items: center;">
+            <select id="trendModeSelect" class="form-control" style="padding: 0.35rem 0.6rem; font-size: 0.82rem;">
+              <option value="stock_trend" selected>Stock Level &amp; Projection</option>
+              <option value="demand">Daily Consumption</option>
+            </select>
+            <select id="chartProductSelect" class="form-control" style="padding: 0.35rem 0.65rem; font-size: 0.84rem;"></select>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="chart-box">
+            <canvas id="demandTrendChart"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Agentic AI Inventory Assistant -->
+    <section class="card ai-panel">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Agentic AI Inventory Recommendation Assistant</h2>
+          <span style="font-size: 0.82rem; color: var(--text-muted);">
+            Explains predicted shortages, ranks urgent items, and enforces Admin approval before ordering.
+          </span>
+        </div>
+        <button type="button" id="refreshBriefingBtn" class="btn btn-outline btn-sm">Refresh Analysis</button>
+      </div>
+      <div class="card-body">
+        <div id="aiBriefingBox" class="ai-briefing-box">Analyzing live inventory and demand history...</div>
+        <div id="aiChatLog" class="ai-chat-log"></div>
+        <form id="aiAskForm" style="display: flex; flex-wrap: wrap; gap: 0.55rem;">
+          <input
+            type="text"
+            id="aiQuestionInput"
+            class="form-control"
+            style="flex: 1 1 260px;"
+            placeholder="Ask AI e.g., 'Which products need urgent attention?' or 'Why reorder A4 Paper?'"
+            required
+          />
+          <button type="submit" class="btn btn-primary">Ask Assistant</button>
+        </form>
+        <div class="sample-chips">
+          <span>Quick prompts:</span>
+          <button type="button" class="chip-btn" data-ai-prompt="Which products need urgent attention?">Urgent items</button>
+          <button type="button" class="chip-btn" data-ai-prompt="Explain A4 Paper shortage and reorder calculation">Explain A4 Paper</button>
+          <button type="button" class="chip-btn" data-ai-prompt="What restock orders are pending approval?">Pending approvals</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Restock Recommendations & Approval Queue -->
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Restock Recommendations &amp; Shortage Predictions</h2>
+          <span style="font-size: 0.82rem; color: var(--text-muted);">
+            Orders are never placed automatically — Administrator approval is required.
+          </span>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Product</th>
+              <th>Risk</th>
+              <th>Stock</th>
+              <th>Avg Daily Demand</th>
+              <th>Days Left</th>
+              <th>Expected Shortage</th>
+              <th>Order By</th>
+              <th>Recommended Qty</th>
+              <th>Approval</th>
+            </tr>
+          </thead>
+          <tbody id="recommendationsBody">
+            <tr><td colspan="9" class="empty-state">Loading recommendations...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Inventory Management Table -->
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Warehouse Inventory &amp; Forecasts</h2>
+          <span style="font-size: 0.82rem; color: var(--text-muted);">
+            Linked incoming shipments automatically update stock upon delivery.
+          </span>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>SKU / Product</th>
+              <th>Category</th>
+              <th>Available Stock</th>
+              <th>Min / Safety</th>
+              <th>Daily Demand</th>
+              <th>Forecast Confidence</th>
+              <th>Shortage Risk</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="inventoryTableBody">
+            <tr><td colspan="8" class="empty-state">Loading inventory...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- Add Supplier Modal -->
+  <div id="addSupplierModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="card-header">
+        <h3 class="card-title">Add Supplier</h3>
+        <button type="button" class="btn btn-outline btn-sm" data-close-modal="addSupplierModal">Close</button>
+      </div>
+      <div class="card-body">
+        <div id="addSupplierError" class="alert-banner alert-error hidden"></div>
+        <form id="addSupplierForm" class="form-grid" style="grid-template-columns: 1fr;">
+          <div class="form-group">
+            <label for="supName">Supplier Name *</label>
+            <input type="text" id="supName" class="form-control" placeholder="e.g., Bengaluru Paper Mills" required />
+          </div>
+          <div class="form-group">
+            <label for="supLeadTime">Lead Time (Days) *</label>
+            <input type="number" id="supLeadTime" class="form-control" min="0" max="365" value="3" required />
+          </div>
+          <div class="form-group">
+            <label for="supContact">Contact Name (Optional)</label>
+            <input type="text" id="supContact" class="form-control" placeholder="e.g., Ravi Kumar" />
+          </div>
+          <button type="submit" class="btn btn-primary">Save Supplier</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Product Modal -->
+  <div id="addProductModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="card-header">
+        <h3 class="card-title">Add Inventory Product</h3>
+        <button type="button" class="btn btn-outline btn-sm" data-close-modal="addProductModal">Close</button>
+      </div>
+      <div class="card-body">
+        <div id="addProductError" class="alert-banner alert-error hidden"></div>
+        <form id="addProductForm" class="form-grid">
+          <div class="form-group">
+            <label for="prodName">Product Name *</label>
+            <input type="text" id="prodName" class="form-control" placeholder="e.g., Envelopes #10" required />
+          </div>
+          <div class="form-group">
+            <label for="prodCategory">Category *</label>
+            <input type="text" id="prodCategory" class="form-control" placeholder="e.g., Office Paper" required />
+          </div>
+          <div class="form-group">
+            <label for="prodUnit">Unit *</label>
+            <input type="text" id="prodUnit" class="form-control" value="packs" required />
+          </div>
+          <div class="form-group">
+            <label for="prodSupplier">Supplier</label>
+            <select id="prodSupplier" class="form-control"></select>
+          </div>
+          <div class="form-group">
+            <label for="prodStock">Available Stock *</label>
+            <input type="number" id="prodStock" class="form-control" min="0" value="100" required />
+          </div>
+          <div class="form-group">
+            <label for="prodMin">Minimum Threshold *</label>
+            <input type="number" id="prodMin" class="form-control" min="0" value="50" required />
+          </div>
+          <div class="form-group">
+            <label for="prodSafety">Safety Stock *</label>
+            <input type="number" id="prodSafety" class="form-control" min="0" value="30" required />
+          </div>
+          <div class="form-group">
+            <label for="prodDailyDemand">Daily Demand Target (Optional)</label>
+            <input type="number" step="0.1" id="prodDailyDemand" class="form-control" min="0" placeholder="e.g., 25" />
+          </div>
+          <div class="form-group full">
+            <button type="submit" class="btn btn-primary">Create Product</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Record Stock Movement Modal -->
+  <div id="stockTxModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="card-header">
+        <h3 id="stockTxTitle" class="card-title">Record Stock Movement</h3>
+        <button type="button" class="btn btn-outline btn-sm" data-close-modal="stockTxModal">Close</button>
+      </div>
+      <div class="card-body">
+        <div id="stockTxError" class="alert-banner alert-error hidden"></div>
+        <form id="stockTxForm" class="form-grid" style="grid-template-columns: 1fr;">
+          <input type="hidden" id="stockTxProductId" />
+          <div class="form-group">
+            <label for="stockTxType">Movement Type *</label>
+            <select id="stockTxType" class="form-control" required>
+              <option value="incoming">Incoming Stock (+ Add)</option>
+              <option value="outgoing">Outgoing Stock (- Consume)</option>
+              <option value="damaged">Damaged / Write-Off (- Delete Stock)</option>
+              <option value="adjustment">Audit Adjustment (Set Exact Balance)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="stockTxQty">Quantity *</label>
+            <input type="number" id="stockTxQty" class="form-control" min="1" required />
+          </div>
+          <div class="form-group">
+            <label for="stockTxNotes">Notes</label>
+            <input type="text" id="stockTxNotes" class="form-control" placeholder="e.g., Daily warehouse dispatch" />
+          </div>
+          <button type="submit" class="btn btn-primary">Save Stock Transaction</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Record Demand Modal -->
+  <div id="demandModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="card-header">
+        <h3 id="demandModalTitle" class="card-title">Record Product Demand</h3>
+        <button type="button" class="btn btn-outline btn-sm" data-close-modal="demandModal">Close</button>
+      </div>
+      <div class="card-body">
+        <div id="demandError" class="alert-banner alert-error hidden"></div>
+        <form id="demandForm" class="form-grid" style="grid-template-columns: 1fr;">
+          <input type="hidden" id="demandProductId" />
+          <div class="form-group">
+            <label for="demandPeriod">Period *</label>
+            <select id="demandPeriod" class="form-control">
+              <option value="daily">Daily Consumption</option>
+              <option value="weekly">Weekly Consumption</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="demandQty">Quantity Consumed *</label>
+            <input type="number" step="0.1" min="0" id="demandQty" class="form-control" required />
+          </div>
+          <div class="form-group">
+            <label for="demandDate">Date *</label>
+            <input type="date" id="demandDate" class="form-control" required />
+          </div>
+          <div class="form-group">
+            <label for="demandNotes">Notes</label>
+            <input type="text" id="demandNotes" class="form-control" placeholder="e.g., End-of-month office orders" />
+          </div>
+          <button type="submit" class="btn btn-primary">Save Demand Entry</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dispatch Approved Restock Shipment Modal -->
+  <div id="dispatchRestockModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="card-header">
+        <h3 id="dispatchRestockTitle" class="card-title">Dispatch Restock Shipment</h3>
+        <button type="button" class="btn btn-outline btn-sm" data-close-modal="dispatchRestockModal">Close</button>
+      </div>
+      <div class="card-body">
+        <div id="dispatchRestockError" class="alert-banner alert-error hidden"></div>
+        <form id="dispatchRestockForm" class="form-grid" style="grid-template-columns: 1fr;">
+          <input type="hidden" id="dispatchRecId" />
+          <div class="form-group">
+            <label for="dispatchOrigin">Pickup Location (Supplier / City) *</label>
+            <input type="text" id="dispatchOrigin" class="form-control" placeholder="e.g., Delhi or Mumbai Supplier Hub" required />
+          </div>
+          <div class="form-group">
+            <label for="dispatchDestination">Destination Warehouse (City / Address) *</label>
+            <input type="text" id="dispatchDestination" class="form-control" placeholder="e.g., Bengaluru, Karnataka" required />
+          </div>
+          <div class="form-group">
+            <label for="dispatchDriverSelect">Assign Driver *</label>
+            <select id="dispatchDriverSelect" class="form-control" required></select>
+          </div>
+          <div class="form-group">
+            <label for="dispatchQty">Restock Quantity *</label>
+            <input type="number" id="dispatchQty" class="form-control" min="1" required />
+          </div>
+          <div class="form-group">
+            <label for="dispatchNotes">Notes (Optional)</label>
+            <input type="text" id="dispatchNotes" class="form-control" placeholder="e.g., Priority AI restock pickup" />
+          </div>
+          <button type="submit" class="btn btn-primary">Create Incoming Shipment &amp; Notify Driver</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete Stock Quantity Modal -->
+  <div id="deleteStockModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="card-header">
+        <h3 id="deleteStockTitle" class="card-title">Delete Stock Quantity</h3>
+        <button type="button" class="btn btn-outline btn-sm" data-close-modal="deleteStockModal">Close</button>
+      </div>
+      <div class="card-body">
+        <div id="deleteStockError" class="alert-banner alert-error hidden"></div>
+        <p id="deleteStockAvailableInfo" style="margin: 0 0 0.85rem; font-size: 0.9rem; color: var(--text-secondary);"></p>
+        <form id="deleteStockForm" class="form-grid" style="grid-template-columns: 1fr;">
+          <input type="hidden" id="deleteStockProductId" />
+          <input type="hidden" id="deleteStockProductName" />
+          <div class="form-group">
+            <label for="deleteStockQty">How much stock should be deleted? *</label>
+            <input type="number" id="deleteStockQty" class="form-control" min="1" placeholder="Enter quantity to remove" required />
+          </div>
+          <div class="form-group">
+            <label for="deleteStockReason">Reason / Notes</label>
+            <input type="text" id="deleteStockReason" class="form-control" placeholder="e.g., Damaged, spoiled, or lost in warehouse" />
+          </div>
+          <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.65rem; margin-top: 0.25rem;">
+            <button type="submit" class="btn btn-danger">Delete Stock Quantity</button>
+            <button type="button" id="deleteEntireProductBtn" class="btn btn-outline btn-sm" style="color: #b91c1c; border-color: #fecaca;">
+              Remove Entire Product SKU
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Inventory History Modal -->
+  <div id="invHistoryModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card" style="max-width: 720px;">
+      <div class="card-header">
+        <h3 id="invHistoryTitle" class="card-title">Inventory &amp; Demand History</h3>
+        <button type="button" class="btn btn-outline btn-sm" data-close-modal="invHistoryModal">Close</button>
+      </div>
+      <div class="card-body" id="invHistoryBody"></div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js" crossorigin="anonymous"></script>
+  <script type="module" src="/js/inventory.js"></script>
+</body>
+</html>

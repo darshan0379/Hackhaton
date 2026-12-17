@@ -2,7 +2,9 @@
 
 from flask import Blueprint, g, jsonify, request
 
+from app.models.driver_assignment import DriverAssignment
 from app.models.shipment import VALID_STATUSES, Shipment
+from app.services.assignment_service import assign_driver_to_shipment, get_admin_fleet_overview
 from app.services.auth_service import AuthError, get_user_from_token
 from app.services.geocoding_service import geocode_place
 from app.services.gps_service import ForbiddenError, get_authorized_tracking_bundle
@@ -103,10 +105,9 @@ def get_shipment(tracking_id: str):
 
 @shipment_bp.get("/track/<tracking_id>")
 def track_shipment_authorized(tracking_id: str):
-    """Authorized customer tracking endpoint requiring tracking ID and access code."""
-    access_code = request.args.get("code") or request.headers.get("X-Tracking-Code")
+    """Customer live tracking endpoint returning map, route, ETA, history, and room token."""
     try:
-        bundle = get_authorized_tracking_bundle(tracking_id, access_code)
+        bundle = get_authorized_tracking_bundle(tracking_id)
         return jsonify(bundle), 200
     except ValidationError as exc:
         return jsonify({"error": exc.message, "details": exc.errors}), 400
@@ -150,5 +151,57 @@ def update_status(tracking_id: str):
         return jsonify({"error": exc.message, "details": exc.errors}), 400
     except NotFoundError as exc:
         return jsonify({"error": str(exc)}), 404
+    except DatabaseError as exc:
+        return jsonify({"error": str(exc)}), 503
+
+
+@shipment_bp.post("/shipments/<tracking_id>/assign")
+@admin_required
+def assign_shipment_driver(tracking_id: str):
+    """Assign or reassign a shipment to a specific driver (Admin only)."""
+    payload = request.get_json(silent=True) or {}
+    raw_driver_id = payload.get("driver_id")
+    try:
+        driver_id = int(raw_driver_id)
+        if driver_id <= 0:
+            raise ValueError
+    except (TypeError, ValueError):
+        return jsonify({"error": "A valid positive driver_id is required."}), 400
+
+    try:
+        result = assign_driver_to_shipment(tracking_id, driver_id, admin_user_id=g.current_user.id)
+        return jsonify({**result, "message": "Driver assigned successfully."}), 200
+    except ValidationError as exc:
+        return jsonify({"error": exc.message, "details": exc.errors}), 400
+    except NotFoundError as exc:
+        return jsonify({"error": str(exc)}), 404
+    except DatabaseError as exc:
+        return jsonify({"error": str(exc)}), 503
+
+
+@shipment_bp.get("/shipments/<tracking_id>/assignments")
+@admin_required
+def get_shipment_assignments(tracking_id: str):
+    """Return full assignment/acceptance/rejection history for a shipment (Admin only)."""
+    try:
+        shipment = Shipment.query.filter_by(tracking_id=tracking_id.strip().upper()).first()
+        if not shipment:
+            return jsonify({"error": f"No shipment found with tracking ID '{tracking_id}'."}), 404
+        items = (
+            DriverAssignment.query.filter_by(shipment_id=shipment.id)
+            .order_by(DriverAssignment.assigned_at.desc(), DriverAssignment.id.desc())
+            .all()
+        )
+        return jsonify({"assignments": [a.to_dict() for a in items]}), 200
+    except DatabaseError as exc:
+        return jsonify({"error": str(exc)}), 503
+
+
+@shipment_bp.get("/admin/fleet")
+@admin_required
+def admin_fleet_map():
+    """Return all active deliveries, routes, and driver positions for Admin Live Map."""
+    try:
+        return jsonify(get_admin_fleet_overview()), 200
     except DatabaseError as exc:
         return jsonify({"error": str(exc)}), 503

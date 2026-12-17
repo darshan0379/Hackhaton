@@ -12,6 +12,7 @@ from app.services.assistant_service import (
 from app.services.inventory_service import (
     create_product_with_inventory,
     create_supplier,
+    delete_product,
     emit_low_stock_if_needed,
     get_inventory_dashboard_summary,
     get_product_history_and_trends,
@@ -77,6 +78,20 @@ def add_product():
         return jsonify(created), 201
     except ValidationError as exc:
         return jsonify({"error": exc.message, "details": exc.errors}), 400
+    except DatabaseError as exc:
+        return jsonify({"error": str(exc)}), 503
+
+
+@inventory_bp.delete("/products/<int:product_id>")
+@admin_required
+def remove_product(product_id: int):
+    """Delete an inventory product and its stock/forecast records (Admin only)."""
+    try:
+        deleted = delete_product(product_id)
+        socketio.emit("inventory_updated", {"deleted_product_id": product_id})
+        return jsonify({"deleted": deleted, "message": f"Product '{deleted['name']}' deleted."}), 200
+    except NotFoundError as exc:
+        return jsonify({"error": str(exc)}), 404
     except DatabaseError as exc:
         return jsonify({"error": str(exc)}), 503
 
@@ -184,7 +199,16 @@ def create_shipment_from_recommendation(rec_id: int):
     body = request.get_json(silent=True) or {}
     origin = (body.get("origin") or (rec.supplier.name if rec.supplier else "Supplier Hub")).strip()
     destination = (body.get("destination") or "Scranton, PA Warehouse").strip()
-    driver_id = body.get("driver_id")
+    raw_driver_id = body.get("driver_id")
+    driver_id = int(raw_driver_id) if raw_driver_id not in (None, "") else None
+    raw_qty = body.get("quantity")
+    try:
+        quantity = int(raw_qty) if raw_qty not in (None, "") else rec.recommended_qty
+        if quantity <= 0:
+            raise ValueError
+    except (TypeError, ValueError):
+        return jsonify({"error": "Quantity must be a positive whole number."}), 400
+    notes = (body.get("notes") or f"Approved restock order from Recommendation #{rec.id}.").strip()
 
     try:
         shipment = create_shipment(
@@ -193,11 +217,11 @@ def create_shipment_from_recommendation(rec_id: int):
                 "origin": origin,
                 "destination": destination,
                 "product_name": rec.product.name,
-                "quantity": rec.recommended_qty,
+                "quantity": quantity,
                 "product_id": rec.product_id,
                 "shipment_type": "incoming",
                 "driver_id": driver_id,
-                "notes": f"Approved restock order from Recommendation #{rec.id}.",
+                "notes": notes,
             },
             user_id=g.current_user.id,
         )

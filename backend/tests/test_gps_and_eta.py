@@ -70,17 +70,16 @@ def test_invalid_gps_coordinates_rejected(client, admin_headers, driver1_info):
     assert "accuracy" in details
 
 
-def test_customer_tracking_requires_valid_access_code(client, admin_headers, driver1_info):
-    shipment = _create_assigned_shipment(client, admin_headers, driver1_info["driver_id"], access_code="8899")
+def test_customer_tracking_by_tracking_id_returns_route_and_room_token(client, admin_headers, driver1_info):
+    shipment = _create_assigned_shipment(client, admin_headers, driver1_info["driver_id"])
     tid = shipment["tracking_id"]
 
-    missing_code = client.get(f"/api/track/{tid}")
-    assert missing_code.status_code == 403
+    # Invalid/missing tracking ID rejected cleanly
+    assert client.get("/api/track/INVALID!!").status_code == 400
+    assert client.get("/api/track/DM-2026-999999").status_code == 404
 
-    wrong_code = client.get(f"/api/track/{tid}?code=0000")
-    assert wrong_code.status_code == 403
-
-    valid_resp = client.get(f"/api/track/{tid}?code=8899")
+    # Valid tracking ID succeeds without requiring a separate access code
+    valid_resp = client.get(f"/api/track/{tid}")
     assert valid_resp.status_code == 200
     body = valid_resp.get_json()
     assert body["tracking_token"]

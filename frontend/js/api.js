@@ -1,9 +1,14 @@
 /**
- * Shared API client, formatting helpers, and auth token storage.
+ * Shared API client, formatting helpers, and scoped auth token storage.
  */
 const API_BASE = "/api";
-const TOKEN_STORAGE_KEY = "dm_admin_token";
-const USER_STORAGE_KEY = "dm_admin_user";
+
+function storageKeys(scope = "admin") {
+  if (scope === "driver") {
+    return { token: "dm_driver_token", user: "dm_driver_user" };
+  }
+  return { token: "dm_admin_token", user: "dm_admin_user" };
+}
 
 export function escapeHtml(value) {
   if (value === null || value === undefined) return "";
@@ -25,7 +30,35 @@ export function formatTimestamp(isoString) {
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    second: "2-digit",
   });
+}
+
+export function formatDistance(meters) {
+  if (meters === null || meters === undefined || Number.isNaN(Number(meters))) return "—";
+  const m = Number(meters);
+  if (m < 1000) return `${Math.round(m)} m`;
+  const km = m / 1000;
+  const mi = km * 0.621371;
+  return `${km.toFixed(1)} km (${mi.toFixed(1)} mi)`;
+}
+
+export function formatDuration(seconds) {
+  if (seconds === null || seconds === undefined || Number.isNaN(Number(seconds))) return "Unavailable";
+  const totalSec = Math.max(0, Math.round(Number(seconds)));
+  if (totalSec < 60) return `${totalSec} sec`;
+  const mins = Math.round(totalSec / 60);
+  if (mins < 60) return `${mins} min`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins ? `${hrs}h ${remMins}m` : `${hrs}h`;
+}
+
+export function formatSpeed(mps) {
+  if (mps === null || mps === undefined || Number.isNaN(Number(mps))) return "N/A";
+  const kmh = Number(mps) * 3.6;
+  const mph = Number(mps) * 2.23694;
+  return `${kmh.toFixed(1)} km/h (${mph.toFixed(1)} mph)`;
 }
 
 export function statusBadgeClass(status) {
@@ -35,27 +68,29 @@ export function statusBadgeClass(status) {
   return `badge badge-${slug}`;
 }
 
-export function getAuthToken() {
-  return localStorage.getItem(TOKEN_STORAGE_KEY) || "";
+export function getAuthToken(scope = "admin") {
+  return localStorage.getItem(storageKeys(scope).token) || "";
 }
 
-export function getStoredUser() {
+export function getStoredUser(scope = "admin") {
   try {
-    const raw = localStorage.getItem(USER_STORAGE_KEY);
+    const raw = localStorage.getItem(storageKeys(scope).user);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
 }
 
-export function saveAuthSession(token, user) {
-  localStorage.setItem(TOKEN_STORAGE_KEY, token);
-  localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+export function saveAuthSession(token, user, scope = "admin") {
+  const keys = storageKeys(scope);
+  localStorage.setItem(keys.token, token);
+  localStorage.setItem(keys.user, JSON.stringify(user));
 }
 
-export function clearAuthSession() {
-  localStorage.removeItem(TOKEN_STORAGE_KEY);
-  localStorage.removeItem(USER_STORAGE_KEY);
+export function clearAuthSession(scope = "admin") {
+  const keys = storageKeys(scope);
+  localStorage.removeItem(keys.token);
+  localStorage.removeItem(keys.user);
 }
 
 export async function apiRequest(path, options = {}) {
@@ -65,7 +100,8 @@ export async function apiRequest(path, options = {}) {
   };
 
   if (options.auth) {
-    const token = getAuthToken();
+    const scope = options.authScope || "admin";
+    const token = getAuthToken(scope);
     if (token) {
       headers.Authorization = `Bearer ${token}`;
     }

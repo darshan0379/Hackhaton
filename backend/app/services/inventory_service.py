@@ -198,11 +198,11 @@ def record_stock_transaction(
 
         if tx_type == "incoming":
             new_balance = current + qty
-        elif tx_type == "outgoing":
+        elif tx_type in ("outgoing", "damaged"):
             if qty > current:
                 raise ValidationError(
-                    f"Insufficient stock: available {current} {product.unit}, requested outgoing {qty}.",
-                    {"quantity": "Outgoing quantity exceeds available stock."},
+                    f"Insufficient stock: available {current} {product.unit}, requested removal {qty}.",
+                    {"quantity": "Removal quantity exceeds available stock."},
                 )
             new_balance = current - qty
         else:
@@ -251,6 +251,29 @@ def record_stock_transaction(
         "inventory": inv.to_dict(),
         "forecast": forecast,
     }
+
+
+def delete_product(product_id: int) -> dict:
+    """Delete an inventory product and its inventory/transactions/recommendations."""
+    try:
+        product = db.session.get(Product, product_id)
+        if not product:
+            raise NotFoundError(f"Product #{product_id} not found.")
+        deleted_info = {"id": product.id, "name": product.name, "sku": product.sku}
+        # Detach any historical shipments before deleting product so shipments stay preserved
+        from app.models.shipment import Shipment
+
+        Shipment.query.filter_by(product_id=product.id).update({"product_id": None})
+        db.session.delete(product)
+        db.session.commit()
+        logger.info("Deleted inventory product %s (%s)", deleted_info["name"], deleted_info["sku"])
+        return deleted_info
+    except NotFoundError:
+        raise
+    except SQLAlchemyError as exc:
+        db.session.rollback()
+        logger.exception("Database error deleting product_id=%s", product_id)
+        raise DatabaseError("Unable to delete product.") from exc
 
 
 def record_demand_entry(product_id: int, payload: dict | None) -> dict:

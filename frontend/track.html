@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Track Shipment – Dunder Mifflin Logistics</title>
+  <title>Live GPS Tracking – Dunder Mifflin Logistics</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="anonymous" />
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
@@ -19,7 +20,7 @@
         </div>
         <div>
           <span class="brand-title">Dunder Mifflin Logistics</span>
-          <span class="brand-subtitle">Customer Shipment Tracking</span>
+          <span class="brand-subtitle">Live Customer GPS Tracking</span>
         </div>
       </a>
 
@@ -28,6 +29,8 @@
       <nav class="nav-links" id="navLinks">
         <a href="/" class="nav-link">Dashboard</a>
         <a href="/track.html" class="nav-link active">Track Shipment</a>
+        <a href="/driver.html" class="nav-link">Driver GPS</a>
+        <a href="/inventory.html" class="nav-link">Inventory &amp; AI</a>
         <a href="/admin.html" class="nav-link">Admin Portal</a>
         <span class="live-pill" id="liveStatusPill">
           <span class="live-dot"></span>
@@ -40,7 +43,7 @@
   <main class="container">
     <section class="card">
       <div class="card-header">
-        <h1 class="card-title">Track Your Paper Shipment</h1>
+        <h1 class="card-title">Track Your Live Paper Delivery</h1>
       </div>
       <div class="card-body">
         <form id="trackSearchForm" style="display: flex; flex-wrap: wrap; gap: 0.65rem;">
@@ -48,42 +51,76 @@
             type="text"
             id="trackingIdInput"
             class="form-control"
-            style="flex: 1 1 260px;"
-            placeholder="Enter Tracking ID (e.g., DM-2026-100001)"
+            style="flex: 1 1 280px;"
+            placeholder="Enter Tracking ID (e.g., DM-2026-35D8JZ)"
             required
           />
-          <button type="submit" class="btn btn-primary">Track Package</button>
+          <button type="submit" class="btn btn-primary">Track Live Map</button>
         </form>
-
-        <div class="sample-chips">
-          <span>Try sample shipments:</span>
-          <button type="button" class="chip-btn" data-sample="DM-2026-100001">DM-2026-100001</button>
-          <button type="button" class="chip-btn" data-sample="DM-2026-100003">DM-2026-100003</button>
-          <button type="button" class="chip-btn" data-sample="DM-2026-100004">DM-2026-100004</button>
-        </div>
       </div>
     </section>
 
     <div id="trackError" class="alert-banner alert-error hidden"></div>
+    <div id="demoModeBanner" class="demo-banner hidden">
+      <span>DEMO MODE — Simulated vehicle coordinates are being displayed for demonstration (not real GPS).</span>
+    </div>
+    <div id="staleGpsBanner" class="stale-banner hidden"></div>
     <div id="delayedAlert" class="alert-banner alert-warning hidden">
-      <strong>Delay Notice:</strong> This shipment is currently delayed. Check the timeline below for the latest location and carrier notes.
+      <strong>Delay Notice:</strong> This shipment is currently delayed. Check the live map and timeline below for details.
     </div>
 
     <section id="shipmentResult" class="hidden">
+      <!-- Live Map & ETA Telemetry -->
       <div class="card">
         <div class="card-header">
           <div>
-            <span style="font-size: 0.8rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Tracking ID</span>
-            <h2 id="detailTrackingId" class="card-title" style="font-family: monospace; font-size: 1.3rem;">—</h2>
+            <span style="font-size: 0.78rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Live Route Map</span>
+            <h2 id="detailTrackingId" class="card-title" style="font-family: monospace; font-size: 1.25rem;">—</h2>
           </div>
-          <div style="text-align: right;">
+          <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
+            <span id="gpsFreshnessPill" class="freshness-pill freshness-unavailable">GPS Unavailable</span>
             <span id="detailStatusBadge" class="badge">—</span>
-            <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.25rem;">
-              Last updated: <span id="detailUpdatedAt">—</span>
-            </div>
           </div>
         </div>
+        <div class="card-body">
+          <div class="telemetry-grid">
+            <div class="telemetry-card">
+              <div class="telemetry-label">Total Route Distance</div>
+              <div class="telemetry-value" id="metricTotalDist">—</div>
+            </div>
+            <div class="telemetry-card">
+              <div class="telemetry-label">Travelled / Remaining</div>
+              <div class="telemetry-value" id="metricTravelledDist">—</div>
+              <div class="telemetry-sub" id="metricRemainingDist">Remaining: —</div>
+            </div>
+            <div class="telemetry-card">
+              <div class="telemetry-label">Estimated Arrival (ETA)</div>
+              <div class="telemetry-value" id="metricEtaTime">—</div>
+              <div class="telemetry-sub" id="metricEtaDuration">—</div>
+            </div>
+            <div class="telemetry-card">
+              <div class="telemetry-label">Last GPS Update</div>
+              <div class="telemetry-value" id="metricLastGps">—</div>
+              <div class="telemetry-sub" id="metricGpsAccuracy">Accuracy: —</div>
+            </div>
+          </div>
 
+          <p id="etaNoteText" style="margin: 0 0 0.85rem; font-size: 0.84rem; color: var(--text-secondary);"></p>
+          <div id="customerMap" class="map-container"></div>
+          <div style="margin-top: 0.65rem; font-size: 0.8rem; color: var(--text-muted); display: flex; flex-wrap: wrap; gap: 1rem;">
+            <span><strong style="color: #2563eb;">&#9473; Solid Blue:</strong> Actual travelled GPS route</span>
+            <span><strong style="color: #0284c7;">&#9476; Dashed Teal:</strong> Remaining route to destination</span>
+            <span><strong>&#128666; Truck Marker:</strong> Live delivery vehicle</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Shipment Summary & Stepper -->
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Shipment Details</h3>
+          <span style="font-size: 0.8rem; color: var(--text-muted);">Last status update: <span id="detailUpdatedAt">—</span></span>
+        </div>
         <div class="card-body">
           <div id="progressStepper" class="stepper" aria-label="Shipment Progress"></div>
 
@@ -97,11 +134,11 @@
               <div class="detail-value" id="detailProduct">—</div>
             </div>
             <div class="detail-item">
-              <div class="detail-label">Current Location</div>
-              <div class="detail-value" id="detailLocation">—</div>
+              <div class="detail-label">Assigned Driver</div>
+              <div class="detail-value" id="detailDriver">—</div>
             </div>
             <div class="detail-item">
-              <div class="detail-label">Origin</div>
+              <div class="detail-label">Pickup Origin</div>
               <div class="detail-value" id="detailOrigin">—</div>
             </div>
             <div class="detail-item">
@@ -109,17 +146,18 @@
               <div class="detail-value" id="detailDestination">—</div>
             </div>
             <div class="detail-item">
-              <div class="detail-label">Created At</div>
-              <div class="detail-value" id="detailCreatedAt">—</div>
+              <div class="detail-label">Current Location</div>
+              <div class="detail-value" id="detailLocation">—</div>
             </div>
           </div>
         </div>
       </div>
 
+      <!-- Status Timeline -->
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">Shipment Status Timeline</h3>
-          <span style="font-size: 0.82rem; color: var(--text-muted);">Live updates appear automatically</span>
+          <h3 class="card-title">Delivery Progress Timeline</h3>
+          <span style="font-size: 0.82rem; color: var(--text-muted);">Updates live via Socket.IO</span>
         </div>
         <div class="card-body">
           <div id="statusTimeline" class="timeline"></div>
@@ -128,6 +166,7 @@
     </section>
   </main>
 
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="anonymous"></script>
   <script src="https://cdn.socket.io/4.7.5/socket.io.min.js" crossorigin="anonymous"></script>
   <script type="module" src="/js/track.js"></script>
 </body>
