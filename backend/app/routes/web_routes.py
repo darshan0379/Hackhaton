@@ -41,6 +41,12 @@ def serve_driver_page():
     return send_from_directory(FRONTEND_DIR, "driver.html")
 
 
+@web_bp.get("/fleet")
+@web_bp.get("/fleet.html")
+def serve_fleet_page():
+    return send_from_directory(FRONTEND_DIR, "fleet.html")
+
+
 @web_bp.get("/admin")
 @web_bp.get("/admin.html")
 def serve_admin_page():

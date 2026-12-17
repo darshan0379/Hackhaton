@@ -58,10 +58,15 @@ export async function refreshLowStockBanner(containerId = "lowStockBanner") {
     const hasHigh = lowItems.some((i) => i.forecast.risk_level === "High");
     banner.className = `alert-banner ${hasHigh ? "alert-error" : "alert-warning"}`;
     const summaryList = lowItems
-      .map(
-        (i) =>
-          `<strong>${escapeHtml(i.product.name)}</strong> (${escapeHtml(i.inventory.available_stock)} ${escapeHtml(i.product.unit)} left, min ${escapeHtml(i.inventory.minimum_threshold)})`
-      )
+      .map((i) => {
+        const reason =
+          i.inventory.available_stock <= i.inventory.minimum_threshold
+            ? `${i.inventory.available_stock} ${i.product.unit} left, min ${i.inventory.minimum_threshold}`
+            : i.forecast.days_remaining !== null
+            ? `${i.inventory.available_stock} ${i.product.unit} left (~${i.forecast.days_remaining}d before shortage)`
+            : `${i.inventory.available_stock} ${i.product.unit} left (${i.forecast.risk_level} risk)`;
+        return `<strong>${escapeHtml(i.product.name)}</strong> (${escapeHtml(reason)})`;
+      })
       .join(" &bull; ");
     banner.innerHTML = `
       <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem;">

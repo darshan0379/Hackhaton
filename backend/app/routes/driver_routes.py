@@ -28,6 +28,53 @@ def list_drivers():
     return jsonify({"drivers": [d.to_dict() for d in drivers]}), 200
 
 
+@driver_bp.get("/fleet/overview")
+def public_fleet_overview():
+    """Return driver roster, live map locations, and active shipment summaries for the Driver GPS view."""
+    try:
+        drivers = Driver.query.filter_by(is_active=True).order_by(Driver.full_name.asc()).all()
+        active_ships = (
+            Shipment.query.filter(
+                Shipment.driver_id.isnot(None),
+                Shipment.current_status.notin_(("Delivered", "Cancelled")),
+            )
+            .order_by(Shipment.updated_at.desc())
+            .all()
+        )
+        ships_by_driver: dict[int, list[dict]] = {}
+        for s in active_ships:
+            ships_by_driver.setdefault(s.driver_id, []).append({
+                "tracking_id": s.tracking_id,
+                "origin": s.origin,
+                "destination": s.destination,
+                "origin_lat": s.origin_lat,
+                "origin_lng": s.origin_lng,
+                "dest_lat": s.dest_lat,
+                "dest_lng": s.dest_lng,
+                "current_status": s.current_status,
+                "assignment_status": s.assignment_status,
+                "current_location": s.current_location,
+                "latest_lat": s.latest_lat,
+                "latest_lng": s.latest_lng,
+                "latest_gps_at": f"{s.latest_gps_at.isoformat()}Z" if s.latest_gps_at else None,
+                "tracking_active": s.tracking_active,
+                "is_simulated": s.is_simulated,
+                "eta_seconds": s.eta_seconds,
+                "remaining_distance_m": s.remaining_distance_m,
+            })
+
+        driver_cards = []
+        for d in drivers:
+            d_dict = d.to_dict()
+            d_dict.pop("phone", None)
+            d_dict["active_shipments"] = ships_by_driver.get(d.id, [])
+            driver_cards.append(d_dict)
+
+        return jsonify({"drivers": driver_cards, "count": len(driver_cards)}), 200
+    except Exception:
+        return jsonify({"error": "Unable to load driver fleet overview."}), 503
+
+
 @driver_bp.get("/driver/shipments")
 @driver_required
 def driver_shipments():

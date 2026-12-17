@@ -318,10 +318,31 @@ function renderSelectedShipment(shipment, fitBounds = true) {
     `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(`${startLat},${startLng}`)}&destination=${encodeURIComponent(`${shipment.dest_lat},${shipment.dest_lng}`)}&travelmode=driving`;
 
   const awaitingAcceptance = shipment.assignment_status === "Awaiting Driver Acceptance";
+  const isTerminal = ["Delivered", "Cancelled", "Rejected"].includes(shipment.current_status);
+  const hideOperationalControls = awaitingAcceptance || isTerminal;
+
   document.getElementById("pendingAcceptanceCard").classList.toggle("hidden", !awaitingAcceptance);
   document.getElementById("rejectReasonBox").classList.add("hidden");
-  document.getElementById("driverActionControls").classList.toggle("hidden", awaitingAcceptance);
-  document.getElementById("driverStatusForm").closest(".card").classList.toggle("hidden", awaitingAcceptance);
+  document.getElementById("driverActionControls").classList.toggle("hidden", hideOperationalControls);
+  document.getElementById("driverStatusForm").closest(".card").classList.toggle("hidden", hideOperationalControls);
+  document.getElementById("demoSimulatorCard")?.classList.toggle("hidden", hideOperationalControls);
+
+  const completedBanner = document.getElementById("completedShipmentBanner");
+  if (completedBanner) {
+    if (isTerminal) {
+      completedBanner.className = `alert-banner ${shipment.current_status === "Delivered" ? "alert-success" : "alert-warning"}`;
+      completedBanner.textContent =
+        shipment.current_status === "Delivered"
+          ? "Delivery Completed — This shipment has been Delivered and GPS tracking is closed."
+          : `Shipment ${shipment.current_status} — GPS tracking and status updates are closed.`;
+      completedBanner.classList.remove("hidden");
+    } else {
+      completedBanner.classList.add("hidden");
+    }
+  }
+
+  const alreadyStarted = ["Delivery Started", "In Transit", "Out for Delivery"].includes(shipment.current_status);
+  document.getElementById("startDeliveryBtn").classList.toggle("hidden", alreadyStarted || hideOperationalControls);
 
   const badge = document.getElementById("activeStatusBadge");
   badge.className = statusBadgeClass(shipment.current_status);

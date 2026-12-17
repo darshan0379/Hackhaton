@@ -75,26 +75,24 @@ def calculate_forecast(product) -> dict:
         days_remaining = None
         expected_shortage_date = None
 
-    # 3. Classify shortage risk (High, Medium, Low)
+    # 3. Classify shortage risk (High, Medium, Low) using AI/statistical lead-time analysis
+    lead_time_demand = avg_daily_demand * lead_time_days
+    reorder_point = round(lead_time_demand + safety_stock, 1)
+
     if current_stock <= min_threshold or current_stock <= safety_stock or (
         days_remaining is not None and days_remaining <= lead_time_days
     ):
         risk_level = "High"
-    elif (days_remaining is not None and days_remaining <= (lead_time_days + 5)) or (
-        current_stock <= (min_threshold + safety_stock)
+    elif days_remaining is not None and (
+        (forecast_confidence == "sufficient" and (days_remaining <= (lead_time_days + 2) or current_stock <= reorder_point))
+        or (forecast_confidence == "limited" and days_remaining <= (lead_time_days + 1))
     ):
         risk_level = "Medium"
     else:
         risk_level = "Low"
 
     # 4. Compute reorder point, order-by date, and recommended reorder quantity
-    lead_time_demand = avg_daily_demand * lead_time_days
-    reorder_point = round(lead_time_demand + safety_stock, 1)
-    needs_restock = (
-        risk_level in ("High", "Medium")
-        or current_stock <= reorder_point
-        or current_stock <= min_threshold
-    )
+    needs_restock = risk_level in ("High", "Medium") or current_stock <= min_threshold
 
     if needs_restock:
         if avg_daily_demand > 0:

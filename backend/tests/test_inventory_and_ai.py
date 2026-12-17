@@ -418,3 +418,36 @@ def test_damaged_stock_removal_and_delete_product(client, admin_headers, socket_
     del_resp = client.delete(f"/api/inventory/products/{pid}", headers=admin_headers)
     assert del_resp.status_code == 200
     assert client.get(f"/api/inventory/products/{pid}/history").status_code == 404
+
+
+def test_healthy_stock_above_threshold_does_not_trigger_false_low_stock_alert(client, admin_headers):
+    supplier = _create_supplier(client, admin_headers, name="Healthy Mill", lead_time=3)
+    resp = client.post(
+        "/api/inventory/products",
+        json={
+            "name": "Healthy Envelopes",
+            "sku": "DM-HLT-79",
+            "category": "Stationery",
+            "unit": "packs",
+            "supplier_id": supplier["id"],
+            "available_stock": 79,
+            "minimum_threshold": 50,
+            "safety_stock": 3,
+        },
+        headers=admin_headers,
+    )
+    assert resp.status_code == 201
+    assert "low_stock_alert" not in resp.get_json()
+
+    # Single day demand of 10/day -> 7.9 days left (> 3d lead time + buffer) -> stays Low risk, no alert
+    pid = resp.get_json()["product"]["id"]
+    d_resp = client.post(
+        f"/api/inventory/products/{pid}/demand",
+        json={"period_type": "daily", "quantity_consumed": 10, "recorded_date": date.today().isoformat()},
+        headers=admin_headers,
+    )
+    assert d_resp.status_code == 201
+    body = d_resp.get_json()
+    assert body["forecast"]["risk_level"] == "Low"
+    assert body["forecast"]["needs_restock"] is False
+    assert "low_stock_alert" not in body

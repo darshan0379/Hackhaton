@@ -6,9 +6,13 @@ def test_frontend_routes_and_health_check(client):
     assert health.status_code == 200
     assert health.get_json()["status"] == "ok"
 
-    for path in ("/", "/track.html", "/driver.html", "/inventory.html", "/admin.html", "/css/styles.css", "/js/dashboard.js", "/js/driver.js", "/js/inventory.js"):
+    for path in ("/", "/track.html", "/driver.html", "/fleet.html", "/inventory.html", "/admin.html", "/css/styles.css", "/js/dashboard.js", "/js/driver.js", "/js/fleet.js", "/js/inventory.js"):
         resp = client.get(path)
         assert resp.status_code == 200, f"Expected 200 for {path}"
+
+    fleet_api = client.get("/api/fleet/overview")
+    assert fleet_api.status_code == 200
+    assert fleet_api.get_json()["count"] == 2
 
 
 def test_admin_login_and_me_endpoint(client):
