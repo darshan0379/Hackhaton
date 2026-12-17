@@ -222,3 +222,32 @@ def test_demo_simulation_mode_marks_simulated_flag(client, admin_headers, driver
     )
     assert real_resp.status_code == 200
     assert real_resp.get_json()["location"]["is_simulated"] is False
+
+
+def test_auto_geocoding_delhi_to_karnataka_on_shipment_create(client, admin_headers, driver1_info):
+    geo_resp = client.get("/api/geocode?q=Delhi")
+    assert geo_resp.status_code == 200
+    assert 28.0 < geo_resp.get_json()["latitude"] < 29.0
+
+    # Create shipment with only city/state names (no explicit lat/lng)
+    create_resp = client.post(
+        "/api/shipments",
+        json={
+            "customer_name": "Karnataka Paper Distributors",
+            "origin": "Delhi",
+            "destination": "Karnataka",
+            "product_name": "A4 Paper",
+            "quantity": 100,
+            "driver_id": driver1_info["driver_id"],
+            "access_code": "2468",
+        },
+        headers=admin_headers,
+    )
+    assert create_resp.status_code == 201
+    s = create_resp.get_json()["shipment"]
+
+    # Origin resolved to Delhi (~28.61, 77.20) and Destination to Karnataka (~15.31, 75.71)
+    assert 28.0 < s["origin_lat"] < 29.0
+    assert 76.5 < s["origin_lng"] < 78.0
+    assert 12.0 < s["dest_lat"] < 16.5
+    assert 74.5 < s["dest_lng"] < 78.0

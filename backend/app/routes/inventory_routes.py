@@ -2,7 +2,8 @@
 
 from flask import Blueprint, g, jsonify, request
 
-from app.extensions import socketio
+from app.extensions import db, socketio
+from app.models.restock_recommendation import RestockRecommendation
 from app.services.assistant_service import (
     answer_inventory_question,
     decide_recommendation,
@@ -11,13 +12,14 @@ from app.services.assistant_service import (
 from app.services.inventory_service import (
     create_product_with_inventory,
     create_supplier,
+    emit_low_stock_if_needed,
     get_inventory_dashboard_summary,
     get_product_history_and_trends,
     list_suppliers,
     record_demand_entry,
     record_stock_transaction,
 )
-from app.services.shipment_service import DatabaseError, NotFoundError
+from app.services.shipment_service import DatabaseError, NotFoundError, create_shipment
 from app.utils.decorators import admin_required
 from app.utils.validators import ValidationError
 
@@ -69,6 +71,9 @@ def add_product():
     try:
         created = create_product_with_inventory(payload, user_id=g.current_user.id)
         socketio.emit("inventory_updated", {"product_id": created["product"]["id"]})
+        alert = emit_low_stock_if_needed(created["forecast"])
+        if alert:
+            created["low_stock_alert"] = alert
         return jsonify(created), 201
     except ValidationError as exc:
         return jsonify({"error": exc.message, "details": exc.errors}), 400
@@ -98,6 +103,9 @@ def add_stock_transaction(product_id: int):
     try:
         result = record_stock_transaction(product_id, payload, user_id=g.current_user.id)
         socketio.emit("inventory_updated", {"product_id": product_id})
+        alert = emit_low_stock_if_needed(result["forecast"])
+        if alert:
+            result["low_stock_alert"] = alert
         return jsonify(result), 201
     except ValidationError as exc:
         return jsonify({"error": exc.message, "details": exc.errors}), 400
@@ -117,6 +125,9 @@ def add_demand_history(product_id: int):
     try:
         result = record_demand_entry(product_id, payload)
         socketio.emit("inventory_updated", {"product_id": product_id})
+        alert = emit_low_stock_if_needed(result["forecast"])
+        if alert:
+            result["low_stock_alert"] = alert
         return jsonify(result), 201
     except ValidationError as exc:
         return jsonify({"error": exc.message, "details": exc.errors}), 400
@@ -154,6 +165,52 @@ def dismiss_recommendation(rec_id: int):
         return jsonify({"error": exc.message}), 400
     except NotFoundError as exc:
         return jsonify({"error": str(exc)}), 404
+    except DatabaseError as exc:
+        return jsonify({"error": str(exc)}), 503
+
+
+@inventory_bp.post("/recommendations/<int:rec_id>/create-shipment")
+@admin_required
+def create_shipment_from_recommendation(rec_id: int):
+    """Create a Checkpoint 1 incoming restock shipment from an Admin-approved recommendation."""
+    rec = db.session.get(RestockRecommendation, rec_id)
+    if not rec:
+        return jsonify({"error": f"Recommendation #{rec_id} not found."}), 404
+    if rec.status != "approved":
+        return jsonify({"error": "Recommendation must be explicitly approved by an Administrator first."}), 400
+    if rec.recommended_qty <= 0:
+        return jsonify({"error": "Recommended reorder quantity must be positive."}), 400
+
+    body = request.get_json(silent=True) or {}
+    origin = (body.get("origin") or (rec.supplier.name if rec.supplier else "Supplier Hub")).strip()
+    destination = (body.get("destination") or "Scranton, PA Warehouse").strip()
+    driver_id = body.get("driver_id")
+
+    try:
+        shipment = create_shipment(
+            {
+                "customer_name": "Dunder Mifflin Warehouse (Approved Restock)",
+                "origin": origin,
+                "destination": destination,
+                "product_name": rec.product.name,
+                "quantity": rec.recommended_qty,
+                "product_id": rec.product_id,
+                "shipment_type": "incoming",
+                "driver_id": driver_id,
+                "notes": f"Approved restock order from Recommendation #{rec.id}.",
+            },
+            user_id=g.current_user.id,
+        )
+        rec.status = "ordered"
+        db.session.commit()
+        socketio.emit("inventory_updated", {"recommendation_id": rec.id})
+        return jsonify({
+            "shipment": shipment,
+            "recommendation": rec.to_dict(),
+            "message": f"Incoming restock shipment {shipment['tracking_id']} created.",
+        }), 201
+    except ValidationError as exc:
+        return jsonify({"error": exc.message, "details": exc.errors}), 400
     except DatabaseError as exc:
         return jsonify({"error": str(exc)}), 503
 

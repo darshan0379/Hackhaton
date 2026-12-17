@@ -9,9 +9,18 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from app.extensions import db, socketio
 from app.models.driver import Driver
 from app.models.product import Product
-from app.models.shipment import IN_TRANSIT_STATUSES, VALID_STATUSES, Shipment
+from app.models.shipment import (
+    DEFAULT_DEST_LAT,
+    DEFAULT_DEST_LNG,
+    DEFAULT_ORIGIN_LAT,
+    DEFAULT_ORIGIN_LNG,
+    IN_TRANSIT_STATUSES,
+    VALID_STATUSES,
+    Shipment,
+)
 from app.models.shipment_update import ShipmentUpdate
 from app.models.user import utc_now
+from app.services.geocoding_service import geocode_place
 from app.services.tracking_service import generate_unique_tracking_id
 from app.utils.validators import (
     ValidationError,
@@ -145,17 +154,35 @@ def create_shipment(payload: dict | None, user_id: int | None = None) -> dict:
             if not linked_product:
                 raise ValidationError("Linked inventory product not found.", {"product_id": "Product does not exist."})
 
+        origin_lat = data["origin_lat"]
+        origin_lng = data["origin_lng"]
+        if origin_lat is None or origin_lng is None:
+            resolved_origin = geocode_place(data["origin"])
+            if resolved_origin:
+                origin_lat, origin_lng = resolved_origin
+            else:
+                origin_lat, origin_lng = DEFAULT_ORIGIN_LAT, DEFAULT_ORIGIN_LNG
+
+        dest_lat = data["dest_lat"]
+        dest_lng = data["dest_lng"]
+        if dest_lat is None or dest_lng is None:
+            resolved_dest = geocode_place(data["destination"])
+            if resolved_dest:
+                dest_lat, dest_lng = resolved_dest
+            else:
+                dest_lat, dest_lng = DEFAULT_DEST_LAT, DEFAULT_DEST_LNG
+
         tracking_id = generate_unique_tracking_id()
         shipment = Shipment(
             tracking_id=tracking_id,
             access_code=access_code,
             customer_name=data["customer_name"],
             origin=data["origin"],
-            origin_lat=data["origin_lat"],
-            origin_lng=data["origin_lng"],
+            origin_lat=origin_lat,
+            origin_lng=origin_lng,
             destination=data["destination"],
-            dest_lat=data["dest_lat"],
-            dest_lng=data["dest_lng"],
+            dest_lat=dest_lat,
+            dest_lng=dest_lng,
             product_name=data["product_name"],
             quantity=data["quantity"],
             product_id=data["product_id"],
@@ -179,6 +206,13 @@ def create_shipment(payload: dict | None, user_id: int | None = None) -> dict:
             updated_at=now,
         )
         db.session.add(initial_update)
+
+        inv_sync = None
+        if shipment.product_id is not None and shipment.shipment_type == "outgoing":
+            from app.services.inventory_service import sync_outgoing_shipment_to_inventory
+
+            inv_sync = sync_outgoing_shipment_to_inventory(shipment, user_id=user_id)
+
         db.session.commit()
     except ValidationError:
         db.session.rollback()
@@ -194,6 +228,14 @@ def create_shipment(payload: dict | None, user_id: int | None = None) -> dict:
 
     result = shipment.to_dict(include_history=True, include_access_code=True)
     _broadcast_event("shipment_created", shipment.to_dict(include_history=True), tracking_id=shipment.tracking_id)
+    if inv_sync is not None:
+        from app.services.inventory_service import emit_low_stock_if_needed
+
+        try:
+            socketio.emit("inventory_updated", {"tracking_id": shipment.tracking_id, **inv_sync})
+        except Exception:
+            logger.exception("Failed to emit inventory_updated event.")
+        emit_low_stock_if_needed(inv_sync["forecast"])
     logger.info("Created shipment %s for %s", shipment.tracking_id, shipment.customer_name)
     return result
 
@@ -221,8 +263,24 @@ def update_shipment_status(tracking_id: str, payload: dict | None, user_id: int 
         shipment.current_location = data["location"]
         shipment.updated_at = now
 
-        # Stop live GPS tracking automatically when delivery completes
+        # Sync inventory for outgoing (if not yet deducted) or incoming (on Delivered)
         inv_sync = None
+        if shipment.product_id is not None and not shipment.inventory_synced:
+            if shipment.shipment_type == "outgoing" and data["status"] in (
+                "Picked Up",
+                "In Transit",
+                "Out for Delivery",
+                "Delivered",
+            ):
+                from app.services.inventory_service import sync_outgoing_shipment_to_inventory
+
+                inv_sync = sync_outgoing_shipment_to_inventory(shipment, user_id=user_id)
+            elif shipment.shipment_type == "incoming" and data["status"] == "Delivered":
+                from app.services.inventory_service import sync_delivered_shipment_to_inventory
+
+                inv_sync = sync_delivered_shipment_to_inventory(shipment, user_id=user_id)
+
+        # Stop live GPS tracking automatically when delivery completes
         if data["status"] == "Delivered":
             shipment.tracking_active = False
             shipment.remaining_distance_m = 0.0
@@ -230,14 +288,11 @@ def update_shipment_status(tracking_id: str, payload: dict | None, user_id: int 
             shipment.eta_timestamp = now
             shipment.eta_status = "arrived"
 
-            from app.services.inventory_service import sync_delivered_shipment_to_inventory
-
-            inv_sync = sync_delivered_shipment_to_inventory(shipment, user_id=user_id)
-
         db.session.add(update_entry)
         db.session.commit()
         db.session.refresh(shipment)
-    except NotFoundError:
+    except (NotFoundError, ValidationError):
+        db.session.rollback()
         raise
     except SQLAlchemyError as exc:
         db.session.rollback()
@@ -251,10 +306,13 @@ def update_shipment_status(tracking_id: str, payload: dict | None, user_id: int 
     }
     _broadcast_event("shipment_updated", event_payload, tracking_id=shipment.tracking_id)
     if inv_sync is not None:
+        from app.services.inventory_service import emit_low_stock_if_needed
+
         try:
             socketio.emit("inventory_updated", {"tracking_id": shipment.tracking_id, **inv_sync})
         except Exception:
             logger.exception("Failed to emit inventory_updated event.")
+        emit_low_stock_if_needed(inv_sync["forecast"])
     logger.info(
         "Updated shipment %s -> %s at %s",
         shipment.tracking_id,

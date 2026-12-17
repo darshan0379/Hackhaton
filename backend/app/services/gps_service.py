@@ -85,6 +85,15 @@ def start_driver_delivery(tracking_id: str, driver: Driver | None, is_admin: boo
                 )
             )
 
+        inv_sync = None
+        if shipment.product_id is not None and shipment.shipment_type == "outgoing" and not shipment.inventory_synced:
+            from app.services.inventory_service import sync_outgoing_shipment_to_inventory
+
+            inv_sync = sync_outgoing_shipment_to_inventory(
+                shipment,
+                user_id=driver.user_id if driver else None,
+            )
+
         locations = ShipmentLocation.query.filter_by(shipment_id=shipment.id).order_by(
             ShipmentLocation.recorded_at.asc(), ShipmentLocation.id.asc()
         ).all()
@@ -103,6 +112,14 @@ def start_driver_delivery(tracking_id: str, driver: Driver | None, is_admin: boo
         "eta_note": route_info["eta_note"],
     }
     _emit_to_tracking_room("tracking_alert", shipment.tracking_id, payload)
+    if inv_sync is not None:
+        from app.services.inventory_service import emit_low_stock_if_needed
+
+        try:
+            socketio.emit("inventory_updated", {"tracking_id": shipment.tracking_id, **inv_sync})
+        except Exception:
+            logger.exception("Failed emitting inventory_updated.")
+        emit_low_stock_if_needed(inv_sync["forecast"])
     try:
         socketio.emit("stats_updated", compute_dashboard_stats())
     except Exception:

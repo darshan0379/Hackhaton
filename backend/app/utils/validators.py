@@ -91,10 +91,10 @@ def validate_shipment_create(payload: dict | None) -> dict:
     notes = _clean_text(payload.get("notes", ""), "notes", 500, False, errors)
     access_code = _clean_text(payload.get("access_code", ""), "access_code", 16, False, errors)
 
-    origin_lat = _parse_float(payload.get("origin_lat"), "origin_lat", -90.0, 90.0, False, DEFAULT_ORIGIN_LAT, errors)
-    origin_lng = _parse_float(payload.get("origin_lng"), "origin_lng", -180.0, 180.0, False, DEFAULT_ORIGIN_LNG, errors)
-    dest_lat = _parse_float(payload.get("dest_lat"), "dest_lat", -90.0, 90.0, False, DEFAULT_DEST_LAT, errors)
-    dest_lng = _parse_float(payload.get("dest_lng"), "dest_lng", -180.0, 180.0, False, DEFAULT_DEST_LNG, errors)
+    origin_lat = _parse_float(payload.get("origin_lat"), "origin_lat", -90.0, 90.0, False, None, errors)
+    origin_lng = _parse_float(payload.get("origin_lng"), "origin_lng", -180.0, 180.0, False, None, errors)
+    dest_lat = _parse_float(payload.get("dest_lat"), "dest_lat", -90.0, 90.0, False, None, errors)
+    dest_lng = _parse_float(payload.get("dest_lng"), "dest_lng", -180.0, 180.0, False, None, errors)
 
     driver_id = None
     if payload.get("driver_id") not in (None, ""):

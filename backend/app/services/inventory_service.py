@@ -2,11 +2,11 @@
 
 import logging
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
-from app.extensions import db
+from app.extensions import db, socketio
 from app.models.demand_history import DemandHistory
 from app.models.inventory import Inventory
 from app.models.inventory_transaction import InventoryTransaction
@@ -24,6 +24,46 @@ from app.utils.validators import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def build_low_stock_alert(forecast: dict) -> dict | None:
+    """Return a structured low-stock alert payload when stock is at or below risk thresholds."""
+    if not forecast:
+        return None
+    is_low = (
+        forecast["current_stock"] <= forecast["minimum_threshold"]
+        or forecast["current_stock"] <= forecast["safety_stock"]
+        or forecast["risk_level"] in ("High", "Medium")
+    )
+    if not is_low:
+        return None
+    return {
+        "product_id": forecast["product_id"],
+        "product_name": forecast["product_name"],
+        "sku": forecast["sku"],
+        "available_stock": forecast["current_stock"],
+        "minimum_threshold": forecast["minimum_threshold"],
+        "safety_stock": forecast["safety_stock"],
+        "unit": forecast["unit"],
+        "risk_level": forecast["risk_level"],
+        "days_remaining": forecast["days_remaining"],
+        "recommended_qty": forecast["recommended_qty"],
+        "message": (
+            f"Low Stock ({forecast['risk_level']} Risk): {forecast['product_name']} has "
+            f"{forecast['current_stock']} {forecast['unit']} (min: {forecast['minimum_threshold']})."
+        ),
+    }
+
+
+def emit_low_stock_if_needed(forecast: dict) -> dict | None:
+    """Emit a real-time Socket.IO low_stock_alert event if product stock is low."""
+    alert = build_low_stock_alert(forecast)
+    if alert:
+        try:
+            socketio.emit("low_stock_alert", alert)
+        except Exception:
+            logger.exception("Failed emitting low_stock_alert for product_id=%s", forecast.get("product_id"))
+    return alert
 
 
 def _generate_sku(name: str) -> str:
@@ -248,6 +288,65 @@ def record_demand_entry(product_id: int, payload: dict | None) -> dict:
     }
 
 
+def sync_outgoing_shipment_to_inventory(shipment, user_id: int | None = None) -> dict | None:
+    """Deduct stock once when an outgoing shipment linked to an inventory product is created/dispatched."""
+    if (
+        not shipment
+        or shipment.product_id is None
+        or shipment.shipment_type != "outgoing"
+        or shipment.inventory_synced
+    ):
+        return None
+
+    product = db.session.get(Product, shipment.product_id)
+    if not product or not product.inventory:
+        return None
+
+    inv = product.inventory
+    if shipment.quantity > inv.available_stock:
+        raise ValidationError(
+            f"Insufficient stock for {product.name}: available {inv.available_stock} {product.unit}, "
+            f"requested {shipment.quantity} {product.unit}.",
+            {"quantity": "Requested shipment quantity exceeds available inventory stock."},
+        )
+
+    inv.available_stock -= shipment.quantity
+    inv.updated_at = utc_now()
+    shipment.inventory_synced = True
+
+    tx = InventoryTransaction(
+        product_id=product.id,
+        transaction_type="outgoing",
+        quantity=shipment.quantity,
+        balance_after=inv.available_stock,
+        shipment_id=shipment.id,
+        notes=f"Dispatched via outgoing shipment {shipment.tracking_id}.",
+        created_by=user_id,
+    )
+    db.session.add(tx)
+    db.session.add(
+        DemandHistory(
+            product_id=product.id,
+            recorded_date=datetime.now(timezone.utc).date(),
+            quantity_consumed=float(shipment.quantity),
+            period_type="daily",
+            is_simulated=False,
+            notes=f"Recorded from outgoing shipment {shipment.tracking_id}.",
+        )
+    )
+    db.session.flush()
+    db.session.refresh(product)
+    forecast, _ = sync_restock_recommendation(product)
+    logger.info(
+        "Synced outgoing shipment %s (-%s %s) from product %s",
+        shipment.tracking_id,
+        shipment.quantity,
+        product.unit,
+        product.name,
+    )
+    return {"transaction": tx.to_dict(), "forecast": forecast}
+
+
 def sync_delivered_shipment_to_inventory(shipment, user_id: int | None = None) -> dict | None:
     """Automatically add stock when an incoming linked shipment is marked Delivered."""
     if (
@@ -301,18 +400,44 @@ def get_product_history_and_trends(product_id: int) -> dict:
         transactions = [t.to_dict() for t in product.transactions[:40]]
         demand_records = [d.to_dict() for d in product.demand_records[-30:]]
 
-        # Build chronological stock trend from transactions, plus projected future depletion
+        # Build chronological stock trend from transactions, plus projected depletion curve
         tx_chrono = list(reversed(product.transactions[-20:]))
         stock_trend = [
             {
                 "label": t.created_at.strftime("%b %d %H:%M"),
                 "stock": t.balance_after,
                 "type": t.transaction_type,
+                "is_projected": False,
             }
             for t in tx_chrono
         ]
         if not stock_trend:
-            stock_trend = [{"label": "Current", "stock": product.inventory.available_stock, "type": "snapshot"}]
+            stock_trend = [
+                {
+                    "label": "Current",
+                    "stock": product.inventory.available_stock,
+                    "type": "snapshot",
+                    "is_projected": False,
+                }
+            ]
+
+        if forecast["avg_daily_demand"] > 0:
+            horizon = min(14, max(5, int((forecast["days_remaining"] or 7) + 2)))
+            cur = float(product.inventory.available_stock)
+            today_d = datetime.now(timezone.utc).date()
+            for day_offset in range(1, horizon + 1):
+                cur = max(0.0, cur - forecast["avg_daily_demand"])
+                proj_date = today_d + timedelta(days=day_offset)
+                stock_trend.append(
+                    {
+                        "label": f"{proj_date.strftime('%b %d')} (Proj)",
+                        "stock": round(cur, 1),
+                        "type": "projected",
+                        "is_projected": True,
+                    }
+                )
+                if cur <= 0:
+                    break
 
         return {
             "product": product.to_dict(),

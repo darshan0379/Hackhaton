@@ -33,18 +33,24 @@ def calculate_forecast(product) -> dict:
     history_count = len(records)
     has_simulated = any(r.is_simulated for r in records)
 
+    # Aggregate consumption per calendar date so multiple dispatches on one day sum cleanly
+    daily_totals_by_date: dict[date, float] = {}
+    for rec in records:
+        d_key = rec.recorded_date
+        daily_totals_by_date[d_key] = daily_totals_by_date.get(d_key, 0.0) + rec.daily_equivalent()
+    aggregated_dates = sorted(daily_totals_by_date.keys())
+    aggregated_rates = [daily_totals_by_date[d] for d in aggregated_dates]
+
     # 1. Determine average daily consumption using moving averages
-    if history_count >= MIN_RELIABLE_HISTORY_POINTS:
-        window = records[-MOVING_AVERAGE_WINDOW:]
-        daily_rates = [r.daily_equivalent() for r in window]
-        avg_daily_demand = sum(daily_rates) / len(daily_rates)
+    if len(aggregated_rates) >= MIN_RELIABLE_HISTORY_POINTS:
+        window = aggregated_rates[-MOVING_AVERAGE_WINDOW:]
+        avg_daily_demand = sum(window) / len(window)
         forecast_confidence = "sufficient"
-        demand_source = f"{len(window)}-point moving average from demand history"
-    elif history_count > 0:
-        daily_rates = [r.daily_equivalent() for r in records]
-        avg_daily_demand = sum(daily_rates) / len(daily_rates)
+        demand_source = f"{len(window)}-day moving average from demand history"
+    elif len(aggregated_rates) > 0:
+        avg_daily_demand = sum(aggregated_rates) / len(aggregated_rates)
         forecast_confidence = "limited"
-        demand_source = f"limited sample ({history_count} record(s)); moving average is preliminary"
+        demand_source = f"limited sample ({len(aggregated_rates)} day(s)); moving average is preliminary"
     elif inventory and inventory.daily_demand_target and inventory.daily_demand_target > 0:
         avg_daily_demand = float(inventory.daily_demand_target)
         forecast_confidence = "limited"

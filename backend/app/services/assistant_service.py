@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.extensions import db
 from app.models.product import Product
 from app.models.restock_recommendation import RestockRecommendation
+from app.models.shipment import Shipment
 from app.models.user import utc_now
 from app.services.forecasting_service import calculate_forecast
 from app.services.shipment_service import DatabaseError, NotFoundError
@@ -133,7 +134,24 @@ def answer_inventory_question(question: str) -> dict:
                 f"Note: Administrator approval is required before confirming any reorder."
             )
         answer = "\n\n".join(explanations)
-    elif any(k in q_lower for k in ("urgent", "critical", "first", "priority", "high risk", "run out", "shortage")):
+    elif any(k in q_lower for k in ("incoming", "shipment", "delivery", "en route", "transit", "on the way")):
+        incoming_ships = (
+            Shipment.query.filter(
+                Shipment.shipment_type == "incoming",
+                Shipment.current_status != "Delivered",
+            )
+            .order_by(Shipment.updated_at.desc())
+            .all()
+        )
+        if not incoming_ships:
+            answer = "No incoming restock shipments are currently in transit. " + briefing["summary"]
+        else:
+            bullets = [
+                f"- {s.tracking_id}: {s.quantity} units of {s.product_name} ({s.current_status} at {s.current_location})"
+                for s in incoming_ships
+            ]
+            answer = "Active incoming restock shipments:\n" + "\n".join(bullets)
+    elif any(k in q_lower for k in ("urgent", "critical", "first", "priority", "high risk", "run out", "shortage", "plan")):
         urgent = briefing["urgent_products"]
         if not urgent:
             answer = "No products are currently at High shortage risk. " + briefing["summary"]

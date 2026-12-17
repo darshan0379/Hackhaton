@@ -4,6 +4,7 @@ from flask import Blueprint, g, jsonify, request
 
 from app.models.shipment import VALID_STATUSES, Shipment
 from app.services.auth_service import AuthError, get_user_from_token
+from app.services.geocoding_service import geocode_place
 from app.services.gps_service import ForbiddenError, get_authorized_tracking_bundle
 from app.services.shipment_service import (
     DatabaseError,
@@ -46,6 +47,18 @@ def get_stats():
 def get_statuses():
     """Return the ordered list of valid shipment statuses."""
     return jsonify({"statuses": list(VALID_STATUSES)}), 200
+
+
+@shipment_bp.get("/geocode")
+def geocode_lookup():
+    """Resolve an origin or destination place name to latitude/longitude."""
+    query = request.args.get("q", "").strip()
+    if not query:
+        return jsonify({"error": "Query parameter 'q' is required."}), 400
+    coords = geocode_place(query)
+    if not coords:
+        return jsonify({"error": f"Could not locate '{query}'. Enter coordinates manually."}), 404
+    return jsonify({"query": query, "latitude": coords[0], "longitude": coords[1]}), 200
 
 
 @shipment_bp.get("/shipments")

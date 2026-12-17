@@ -150,7 +150,7 @@ def test_insufficient_historical_data_handled_honestly(client, admin_headers):
     assert "insufficient" in f["explanation"].lower()
 
 
-def test_delivered_incoming_shipment_updates_inventory_and_preserves_outgoing(client, admin_headers):
+def test_delivered_incoming_and_outgoing_shipment_inventory_sync(client, admin_headers):
     prod = client.post(
         "/api/inventory/products",
         json={
@@ -166,7 +166,25 @@ def test_delivered_incoming_shipment_updates_inventory_and_preserves_outgoing(cl
     ).get_json()["product"]
     pid = prod["id"]
 
-    # 1. Outgoing customer shipment linked to product must NOT increment inventory when delivered
+    # 1. Non-inventory shipment (product_id=None) must NOT alter inventory stock
+    non_inv = client.post(
+        "/api/shipments",
+        json={
+            "customer_name": "Paperless Demo",
+            "destination": "Scranton, PA",
+            "product_name": "Custom Flyers",
+            "quantity": 100,
+        },
+        headers=admin_headers,
+    ).get_json()["shipment"]
+    client.patch(
+        f"/api/shipments/{non_inv['tracking_id']}/status",
+        json={"status": "Delivered", "location": "Scranton, PA"},
+        headers=admin_headers,
+    )
+    assert client.get(f"/api/inventory/products/{pid}/history").get_json()["inventory"]["available_stock"] == 50
+
+    # 2. Outgoing customer shipment linked to product deducts stock once on dispatch and does NOT double-deduct on Delivered
     out_ship = client.post(
         "/api/shipments",
         json={
@@ -179,6 +197,8 @@ def test_delivered_incoming_shipment_updates_inventory_and_preserves_outgoing(cl
         },
         headers=admin_headers,
     ).get_json()["shipment"]
+    assert out_ship["inventory_synced"] is True
+    assert client.get(f"/api/inventory/products/{pid}/history").get_json()["inventory"]["available_stock"] == 40
 
     client.patch(
         f"/api/shipments/{out_ship['tracking_id']}/status",
@@ -186,9 +206,9 @@ def test_delivered_incoming_shipment_updates_inventory_and_preserves_outgoing(cl
         headers=admin_headers,
     )
     after_out = client.get(f"/api/inventory/products/{pid}/history").get_json()
-    assert after_out["inventory"]["available_stock"] == 50
+    assert after_out["inventory"]["available_stock"] == 40
 
-    # 2. Incoming supplier shipment linked to product MUST increment inventory when Delivered (once!)
+    # 3. Incoming supplier shipment linked to product adds stock when marked Delivered
     in_ship = client.post(
         "/api/shipments",
         json={
@@ -201,6 +221,7 @@ def test_delivered_incoming_shipment_updates_inventory_and_preserves_outgoing(cl
         },
         headers=admin_headers,
     ).get_json()["shipment"]
+    assert client.get(f"/api/inventory/products/{pid}/history").get_json()["inventory"]["available_stock"] == 40
 
     deliv = client.patch(
         f"/api/shipments/{in_ship['tracking_id']}/status",
@@ -211,8 +232,9 @@ def test_delivered_incoming_shipment_updates_inventory_and_preserves_outgoing(cl
     assert deliv.get_json()["shipment"]["inventory_synced"] is True
 
     after_in = client.get(f"/api/inventory/products/{pid}/history").get_json()
-    assert after_in["inventory"]["available_stock"] == 250
+    assert after_in["inventory"]["available_stock"] == 240
     assert any(tx["tracking_id"] == in_ship["tracking_id"] for tx in after_in["transactions"])
+    assert any(tx["tracking_id"] == out_ship["tracking_id"] for tx in after_in["transactions"])
 
 
 def test_agentic_ai_assistant_briefing_and_qa(client, admin_headers):
@@ -246,3 +268,100 @@ def test_agentic_ai_assistant_briefing_and_qa(client, admin_headers):
     answer = ask_resp.get_json()["answer"]
     assert "Cardstock 110lb" in answer
     assert "20" in answer
+
+
+def test_low_stock_emits_realtime_notification(client, admin_headers, socket_client):
+    socket_client.get_received()
+
+    # Creating a product with stock <= minimum_threshold emits low_stock_alert immediately
+    resp = client.post(
+        "/api/inventory/products",
+        json={
+            "name": "Envelopes #10",
+            "sku": "DM-ENV-LOW",
+            "category": "Stationery",
+            "unit": "packs",
+            "available_stock": 10,
+            "minimum_threshold": 50,
+            "safety_stock": 30,
+        },
+        headers=admin_headers,
+    )
+    assert resp.status_code == 201
+    body = resp.get_json()
+    assert body["low_stock_alert"]["product_name"] == "Envelopes #10"
+    assert body["low_stock_alert"]["risk_level"] == "High"
+
+    events = socket_client.get_received()
+    alert_evt = next((e for e in events if e["name"] == "low_stock_alert"), None)
+    assert alert_evt is not None
+    assert alert_evt["args"][0]["available_stock"] == 10
+
+
+def test_same_day_demand_aggregation_and_approved_restock_to_shipment_flow(client, admin_headers):
+    supplier = _create_supplier(client, admin_headers, name="Bengaluru Paper Mill", lead_time=2)
+    prod = client.post(
+        "/api/inventory/products",
+        json={
+            "name": "A5 Notepads",
+            "sku": "DM-A5-AGG",
+            "category": "Stationery",
+            "unit": "packs",
+            "supplier_id": supplier["id"],
+            "available_stock": 30,
+            "minimum_threshold": 50,
+            "safety_stock": 20,
+        },
+        headers=admin_headers,
+    ).get_json()["product"]
+    pid = prod["id"]
+
+    # Two separate dispatches on the same day (10 + 10 = 20 consumed today) + 2 prior days at 20/day
+    today = date.today()
+    for d in (today - timedelta(days=2), today - timedelta(days=1)):
+        client.post(
+            f"/api/inventory/products/{pid}/demand",
+            json={"period_type": "daily", "quantity_consumed": 20, "recorded_date": d.isoformat()},
+            headers=admin_headers,
+        )
+    client.post(
+        f"/api/inventory/products/{pid}/demand",
+        json={"period_type": "daily", "quantity_consumed": 10, "recorded_date": today.isoformat()},
+        headers=admin_headers,
+    )
+    client.post(
+        f"/api/inventory/products/{pid}/demand",
+        json={"period_type": "daily", "quantity_consumed": 10, "recorded_date": today.isoformat()},
+        headers=admin_headers,
+    )
+
+    hist = client.get(f"/api/inventory/products/{pid}/history").get_json()
+    assert hist["forecast"]["avg_daily_demand"] == 20.0
+    assert any(pt.get("is_projected") for pt in hist["stock_trend"])
+
+    # Cannot create incoming shipment from recommendation before Admin approves it
+    dash = client.get("/api/inventory/dashboard").get_json()
+    rec = next(r for r in dash["recommendations"] if r["product_id"] == pid and r["status"] == "pending")
+    before_approve = client.post(f"/api/inventory/recommendations/{rec['id']}/create-shipment", headers=admin_headers)
+    assert before_approve.status_code == 400
+
+    # Approve -> Dispatch Incoming Shipment -> Deliver -> Inventory replenished automatically!
+    assert client.post(f"/api/inventory/recommendations/{rec['id']}/approve", headers=admin_headers).status_code == 200
+    ship_resp = client.post(f"/api/inventory/recommendations/{rec['id']}/create-shipment", headers=admin_headers)
+    assert ship_resp.status_code == 201
+    tracking_id = ship_resp.get_json()["shipment"]["tracking_id"]
+    assert ship_resp.get_json()["recommendation"]["status"] == "ordered"
+
+    # Ask AI about incoming shipments
+    ai_in = client.post("/api/inventory/assistant/ask", json={"question": "Are any incoming shipments on the way?"})
+    assert ai_in.status_code == 200
+    assert tracking_id in ai_in.get_json()["answer"]
+
+    # Mark incoming shipment Delivered -> stock increases by recommended_qty
+    client.patch(
+        f"/api/shipments/{tracking_id}/status",
+        json={"status": "Delivered", "location": "Scranton, PA Warehouse"},
+        headers=admin_headers,
+    )
+    final_hist = client.get(f"/api/inventory/products/{pid}/history").get_json()
+    assert final_hist["inventory"]["available_stock"] == 30 + rec["recommended_qty"]
