@@ -1,4 +1,4 @@
-"""User model for administrator authentication."""
+"""User model for administrator and driver authentication."""
 
 from datetime import datetime, timezone
 
@@ -13,7 +13,7 @@ def utc_now() -> datetime:
 
 
 class User(db.Model):
-    """Represents an authorized administrator or staff member."""
+    """Represents an authorized administrator, staff member, or driver."""
 
     __tablename__ = "users"
 
@@ -22,11 +22,18 @@ class User(db.Model):
     email = db.Column(db.String(120), unique=True, nullable=False)
     password_hash = db.Column(db.String(255), nullable=False)
     role = db.Column(
-        db.Enum("admin", "staff", name="user_role_enum"),
+        db.Enum("admin", "staff", "driver", name="user_role_enum"),
         nullable=False,
-        default="admin",
+        default="driver",
     )
     created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+
+    driver_profile = db.relationship(
+        "Driver",
+        back_populates="user",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
 
     def set_password(self, password: str) -> None:
         """Hash and store a plaintext password."""
@@ -38,10 +45,13 @@ class User(db.Model):
 
     def to_dict(self) -> dict:
         """Serialize safe user fields without exposing password_hash."""
-        return {
+        data = {
             "id": self.id,
             "username": self.username,
             "email": self.email,
             "role": self.role,
             "created_at": f"{self.created_at.isoformat()}Z",
         }
+        if self.driver_profile:
+            data["driver"] = self.driver_profile.to_dict()
+        return data

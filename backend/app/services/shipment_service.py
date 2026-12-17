@@ -1,16 +1,20 @@
 """Core shipment business logic, database transactions, and real-time broadcasts."""
 
 import logging
+import secrets
 
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.extensions import db, socketio
+from app.models.driver import Driver
+from app.models.product import Product
 from app.models.shipment import IN_TRANSIT_STATUSES, VALID_STATUSES, Shipment
 from app.models.shipment_update import ShipmentUpdate
 from app.models.user import utc_now
 from app.services.tracking_service import generate_unique_tracking_id
 from app.utils.validators import (
+    ValidationError,
     validate_shipment_create,
     validate_shipment_update,
     validate_tracking_id,
@@ -104,11 +108,20 @@ def get_shipment_by_tracking_id(tracking_id: str, include_history: bool = True) 
 
 
 def _broadcast_event(event_name: str, payload: dict, tracking_id: str | None = None) -> None:
-    """Emit Socket.IO events safely without breaking HTTP requests if socket fails."""
+    """Emit Socket.IO events safely; keep targeted customer alerts scoped to tracking rooms."""
     try:
-        socketio.emit(event_name, payload)
-        if tracking_id and event_name == "shipment_updated":
+        if event_name == "shipment_updated" and tracking_id:
             socketio.emit("tracking_alert", payload, to=f"shipment:{tracking_id}")
+            # Send only non-GPS summary to dashboard listeners (no lat/lng broadcast)
+            summary_shipment = dict(payload.get("shipment") or {})
+            for gps_key in ("latest_lat", "latest_lng", "latest_accuracy", "latest_speed"):
+                summary_shipment.pop(gps_key, None)
+            socketio.emit(
+                "shipment_updated",
+                {"shipment": summary_shipment, "latest_update": payload.get("latest_update")},
+            )
+        else:
+            socketio.emit(event_name, payload)
         stats = compute_dashboard_stats()
         socketio.emit("stats_updated", stats)
     except Exception:
@@ -119,16 +132,35 @@ def create_shipment(payload: dict | None, user_id: int | None = None) -> dict:
     """Create a new shipment, record its initial 'Created' history entry, and broadcast."""
     data = validate_shipment_create(payload)
     now = utc_now()
+    access_code = data["access_code"] or str(secrets.randbelow(9000) + 1000)
 
     try:
+        if data["driver_id"] is not None:
+            driver = db.session.get(Driver, data["driver_id"])
+            if not driver:
+                raise ValidationError("Assigned driver not found.", {"driver_id": "Driver does not exist."})
+
+        if data["product_id"] is not None:
+            linked_product = db.session.get(Product, data["product_id"])
+            if not linked_product:
+                raise ValidationError("Linked inventory product not found.", {"product_id": "Product does not exist."})
+
         tracking_id = generate_unique_tracking_id()
         shipment = Shipment(
             tracking_id=tracking_id,
+            access_code=access_code,
             customer_name=data["customer_name"],
             origin=data["origin"],
+            origin_lat=data["origin_lat"],
+            origin_lng=data["origin_lng"],
             destination=data["destination"],
+            dest_lat=data["dest_lat"],
+            dest_lng=data["dest_lng"],
             product_name=data["product_name"],
             quantity=data["quantity"],
+            product_id=data["product_id"],
+            shipment_type=data["shipment_type"],
+            driver_id=data["driver_id"],
             current_status="Created",
             current_location=data["current_location"],
             created_by=user_id,
@@ -148,6 +180,9 @@ def create_shipment(payload: dict | None, user_id: int | None = None) -> dict:
         )
         db.session.add(initial_update)
         db.session.commit()
+    except ValidationError:
+        db.session.rollback()
+        raise
     except IntegrityError as exc:
         db.session.rollback()
         logger.exception("Integrity error while creating shipment.")
@@ -157,8 +192,8 @@ def create_shipment(payload: dict | None, user_id: int | None = None) -> dict:
         logger.exception("Database error while creating shipment.")
         raise DatabaseError("Unable to save shipment to database.") from exc
 
-    result = shipment.to_dict(include_history=True)
-    _broadcast_event("shipment_created", result, tracking_id=shipment.tracking_id)
+    result = shipment.to_dict(include_history=True, include_access_code=True)
+    _broadcast_event("shipment_created", shipment.to_dict(include_history=True), tracking_id=shipment.tracking_id)
     logger.info("Created shipment %s for %s", shipment.tracking_id, shipment.customer_name)
     return result
 
@@ -186,6 +221,19 @@ def update_shipment_status(tracking_id: str, payload: dict | None, user_id: int 
         shipment.current_location = data["location"]
         shipment.updated_at = now
 
+        # Stop live GPS tracking automatically when delivery completes
+        inv_sync = None
+        if data["status"] == "Delivered":
+            shipment.tracking_active = False
+            shipment.remaining_distance_m = 0.0
+            shipment.eta_seconds = 0
+            shipment.eta_timestamp = now
+            shipment.eta_status = "arrived"
+
+            from app.services.inventory_service import sync_delivered_shipment_to_inventory
+
+            inv_sync = sync_delivered_shipment_to_inventory(shipment, user_id=user_id)
+
         db.session.add(update_entry)
         db.session.commit()
         db.session.refresh(shipment)
@@ -202,6 +250,11 @@ def update_shipment_status(tracking_id: str, payload: dict | None, user_id: int 
         "latest_update": update_entry.to_dict(),
     }
     _broadcast_event("shipment_updated", event_payload, tracking_id=shipment.tracking_id)
+    if inv_sync is not None:
+        try:
+            socketio.emit("inventory_updated", {"tracking_id": shipment.tracking_id, **inv_sync})
+        except Exception:
+            logger.exception("Failed to emit inventory_updated event.")
     logger.info(
         "Updated shipment %s -> %s at %s",
         shipment.tracking_id,

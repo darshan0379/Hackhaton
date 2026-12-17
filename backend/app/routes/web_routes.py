@@ -35,10 +35,22 @@ def serve_tracking_page():
     return send_from_directory(FRONTEND_DIR, "track.html")
 
 
+@web_bp.get("/driver")
+@web_bp.get("/driver.html")
+def serve_driver_page():
+    return send_from_directory(FRONTEND_DIR, "driver.html")
+
+
 @web_bp.get("/admin")
 @web_bp.get("/admin.html")
 def serve_admin_page():
     return send_from_directory(FRONTEND_DIR, "admin.html")
+
+
+@web_bp.get("/inventory")
+@web_bp.get("/inventory.html")
+def serve_inventory_page():
+    return send_from_directory(FRONTEND_DIR, "inventory.html")
 
 
 @web_bp.get("/<path:asset_path>")

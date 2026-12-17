@@ -1,8 +1,10 @@
-"""Shipment CRUD, tracking, history, and statistics API endpoints."""
+"""Shipment CRUD, authorized customer tracking, history, and statistics API endpoints."""
 
 from flask import Blueprint, g, jsonify, request
 
-from app.models.shipment import VALID_STATUSES
+from app.models.shipment import VALID_STATUSES, Shipment
+from app.services.auth_service import AuthError, get_user_from_token
+from app.services.gps_service import ForbiddenError, get_authorized_tracking_bundle
 from app.services.shipment_service import (
     DatabaseError,
     NotFoundError,
@@ -16,6 +18,18 @@ from app.utils.decorators import admin_required
 from app.utils.validators import ValidationError
 
 shipment_bp = Blueprint("shipments", __name__, url_prefix="/api")
+
+
+def _is_authenticated_admin() -> bool:
+    auth_header = request.headers.get("Authorization", "")
+    if not auth_header.startswith("Bearer "):
+        return False
+    token = auth_header.split(" ", 1)[1].strip()
+    try:
+        get_user_from_token(token, allowed_roles=("admin", "staff"))
+        return True
+    except AuthError:
+        return False
 
 
 @shipment_bp.get("/stats")
@@ -47,6 +61,14 @@ def get_shipments():
 
     try:
         items = list_shipments(search=search, status=status, limit=limit)
+        if _is_authenticated_admin():
+            # Include access_code for authorized admin dispatchers so they can share it with customers
+            code_map = {
+                s.tracking_id: s.access_code
+                for s in Shipment.query.filter(Shipment.tracking_id.in_([i["tracking_id"] for i in items])).all()
+            } if items else {}
+            for item in items:
+                item["access_code"] = code_map.get(item["tracking_id"], "")
         return jsonify({"shipments": items, "count": len(items)}), 200
     except DatabaseError as exc:
         return jsonify({"error": str(exc)}), 503
@@ -66,10 +88,27 @@ def get_shipment(tracking_id: str):
         return jsonify({"error": str(exc)}), 503
 
 
+@shipment_bp.get("/track/<tracking_id>")
+def track_shipment_authorized(tracking_id: str):
+    """Authorized customer tracking endpoint requiring tracking ID and access code."""
+    access_code = request.args.get("code") or request.headers.get("X-Tracking-Code")
+    try:
+        bundle = get_authorized_tracking_bundle(tracking_id, access_code)
+        return jsonify(bundle), 200
+    except ValidationError as exc:
+        return jsonify({"error": exc.message, "details": exc.errors}), 400
+    except NotFoundError as exc:
+        return jsonify({"error": str(exc)}), 404
+    except ForbiddenError as exc:
+        return jsonify({"error": str(exc)}), 403
+    except DatabaseError as exc:
+        return jsonify({"error": str(exc)}), 503
+
+
 @shipment_bp.post("/shipments")
 @admin_required
 def create_new_shipment():
-    """Create a new shipment with auto-generated tracking ID (Admin only)."""
+    """Create a new shipment with auto-generated tracking ID and access code (Admin only)."""
     payload = request.get_json(silent=True)
     if payload is None:
         return jsonify({"error": "Request body must be valid JSON."}), 400

@@ -38,6 +38,10 @@ class BaseConfig:
     CORS_ORIGINS = os.environ.get("CORS_ORIGINS", "*")
     TOKEN_EXPIRY_SECONDS = int(os.environ.get("TOKEN_EXPIRY_SECONDS", "43200"))  # 12 hours
     LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO")
+    OSRM_BASE_URL = os.environ.get("OSRM_BASE_URL", "https://router.project-osrm.org")
+    OSRM_TIMEOUT_SECONDS = float(os.environ.get("OSRM_TIMEOUT_SECONDS", "4.0"))
+    STALE_GPS_SECONDS = int(os.environ.get("STALE_GPS_SECONDS", "30"))
+    LOW_ACCURACY_METERS = float(os.environ.get("LOW_ACCURACY_METERS", "150.0"))
 
 
 class DevelopmentConfig(BaseConfig):
